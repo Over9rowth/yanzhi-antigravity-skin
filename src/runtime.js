@@ -55,6 +55,16 @@
       try { window.__yz_i18n_observer.disconnect(); } catch {}
       window.__yz_i18n_observer = null;
     }
+    if (window.__yz_composer_ro) {
+      try { window.__yz_composer_ro.disconnect(); } catch {}
+      window.__yz_composer_ro = null;
+    }
+    window.__yz_composer_ro_target = null;
+    if (window.__yz_footer_mo) {
+      try { window.__yz_footer_mo.disconnect(); } catch {}
+      window.__yz_footer_mo = null;
+    }
+    window.__yz_footer_mo_target = null;
     if (window.__yz_toolbar_timer) {
       try { clearInterval(window.__yz_toolbar_timer); } catch {}
       window.__yz_toolbar_timer = null;
@@ -320,6 +330,84 @@
     tt.style.top = top + 'px';
   }
 
+  function createTinyIcon(pathD) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', 'yz-m-ico');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', pathD);
+    p.setAttribute('stroke', 'currentColor');
+    p.setAttribute('stroke-width', '1.45');
+    p.setAttribute('stroke-linecap', 'round');
+    p.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(p);
+    return svg;
+  }
+
+  function makeSep() {
+    const s = document.createElement('span');
+    s.className = 'yz-m-sep';
+    s.textContent = '·';
+    return s;
+  }
+
+  function ensureComposerObservers(box, leftGroup) {
+    if (box && typeof ResizeObserver === 'function' && (!window.__yz_composer_ro || window.__yz_composer_ro_target !== box)) {
+      if (window.__yz_composer_ro) {
+        try { window.__yz_composer_ro.disconnect(); } catch {}
+      }
+      let rafId = 0;
+      const ro = new ResizeObserver(() => {
+        if (rafId) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          renderMetricsPill();
+        });
+      });
+      ro.observe(box);
+      window.__yz_composer_ro = ro;
+      window.__yz_composer_ro_target = box;
+    }
+    if (leftGroup && typeof MutationObserver === 'function' && (!window.__yz_footer_mo || window.__yz_footer_mo_target !== leftGroup)) {
+      if (window.__yz_footer_mo) {
+        try { window.__yz_footer_mo.disconnect(); } catch {}
+      }
+      let mutRaf = 0;
+      const mo = new MutationObserver((muts) => {
+        const selfOnly = muts.every((m) => m.target.id === 'yz-metrics-pill' || Array.from(m.addedNodes).concat(Array.from(m.removedNodes)).every((n) => n.id === 'yz-metrics-pill'));
+        if (selfOnly || mutRaf) return;
+        mutRaf = requestAnimationFrame(() => {
+          mutRaf = 0;
+          renderMetricsPill();
+        });
+      });
+      mo.observe(leftGroup, { childList: true, subtree: true, characterData: true });
+      window.__yz_footer_mo = mo;
+      window.__yz_footer_mo_target = leftGroup;
+    }
+  }
+
+  function measureFooterSpace(footer, leftGroup, rightGroup, pill) {
+    const prevDisplay = pill ? pill.style.display : '';
+    const wasInLeft = pill && pill.parentElement === leftGroup;
+    if (pill && wasInLeft) pill.style.display = 'none';
+
+    let naturalLeft = 0;
+    for (let i = 0; i < leftGroup.children.length; i++) {
+      const ch = leftGroup.children[i];
+      if (ch.id === 'yz-metrics-pill') continue;
+      const w = ch.getBoundingClientRect().width;
+      if (w > 0) naturalLeft += Math.ceil(w);
+    }
+    const rightWidth = rightGroup ? Math.ceil(rightGroup.getBoundingClientRect().width) : 0;
+    const footerWidth = Math.floor(footer.getBoundingClientRect().width || footer.clientWidth || 0);
+
+    if (pill && wasInLeft) pill.style.display = prevDisplay;
+    return { footerWidth, avail: footerWidth - naturalLeft - rightWidth - 16 };
+  }
+
   function mountMetricsPill() {
     if (FEATURES.metrics === false) {
       const old = document.getElementById('yz-metrics-pill');
@@ -333,16 +421,17 @@
 
     const leftGroup = footer.children[0];
     const rightGroup = footer.children[1] || null;
+    ensureComposerObservers(box, leftGroup);
 
     let pill = document.getElementById('yz-metrics-pill');
-    if (pill && pill.getAttribute('data-yz-trampoline') !== '1') {
+    if (pill && pill.getAttribute('data-yz-trampoline') !== '2') {
       pill.remove();
       pill = null;
     }
     if (!pill) {
       pill = document.createElement('div');
       pill.id = 'yz-metrics-pill';
-      pill.setAttribute('data-yz-trampoline', '1');
+      pill.setAttribute('data-yz-trampoline', '2');
     }
 
     pill.onmouseenter = () => {
@@ -359,102 +448,143 @@
     };
     pill.onclick = null;
 
-    let naturalLeft = 0;
-    for (let i = 0; i < leftGroup.children.length; i++) {
-      const ch = leftGroup.children[i];
-      if (ch.id === 'yz-metrics-pill') continue;
-      naturalLeft += Math.max(ch.offsetWidth || 0, ch.scrollWidth || 0);
-    }
-    const rightWidth = rightGroup ? Math.max(rightGroup.offsetWidth || 0, rightGroup.scrollWidth || 0) : 0;
-    const avail = (footer.clientWidth || 0) - naturalLeft - rightWidth - 16;
+    const { avail } = measureFooterSpace(footer, leftGroup, rightGroup, pill);
+    return { pill, footer, leftGroup, avail };
+  }
 
-    if (avail < 185) {
-      pill.classList.add('yz-pill-wrapped');
-      if (pill.parentElement !== footer.parentElement && footer.parentElement) {
-        footer.after(pill);
+  function buildPillNodes(containerLeft, containerRight, m, tier) {
+    const dot = document.createElement('span');
+    dot.className = 'yz-pill-dot';
+    containerLeft.appendChild(dot);
+
+    if (tier === 'wrapped') {
+      const lbl = document.createElement('span');
+      lbl.className = 'yz-pill-label';
+      lbl.textContent = m.model || '砚纸遥测';
+      containerLeft.appendChild(lbl);
+    }
+
+    const ctxPct = m.ctxLimit > 0 ? Math.min(100, Math.round((m.ctxUsed / m.ctxLimit) * 100)) : 0;
+
+    if (tier === 'full' || tier === 'compact' || tier === 'wrapped') {
+      if (m.tokPerSec) {
+        const item = document.createElement('span');
+        item.className = 'yz-m-item';
+        item.appendChild(createTinyIcon('M9.2 1.8L3.6 9.2h4.2L6.8 14.2l5.6-7.4H8.2z'));
+        const tps = document.createElement('span');
+        tps.className = 'yz-m-tps';
+        tps.textContent = `${Math.round(m.tokPerSec)}/s`;
+        item.appendChild(tps);
+        containerRight.appendChild(item);
+      }
+
+      if ((tier === 'full' || tier === 'wrapped') && m.ttftSec != null) {
+        if (m.tokPerSec) containerRight.appendChild(makeSep());
+        const item = document.createElement('span');
+        item.className = 'yz-m-item';
+        item.appendChild(createTinyIcon('M8 4.5V8l2.3 1.4M8 14a6 6 0 100-12 6 6 0 000 12z'));
+        const ttft = document.createElement('span');
+        ttft.className = 'yz-m-ttft';
+        ttft.textContent = `${m.ttftSec.toFixed(1)}s`;
+        item.appendChild(ttft);
+        containerRight.appendChild(item);
+      }
+
+      if (m.tokPerSec || ((tier === 'full' || tier === 'wrapped') && m.ttftSec != null)) {
+        containerRight.appendChild(makeSep());
+      }
+
+      const ctxWrap = document.createElement('span');
+      ctxWrap.className = 'yz-ctx-wrap';
+      const track = document.createElement('span');
+      track.className = 'yz-ctx-track';
+      const fill = document.createElement('span');
+      fill.className = 'yz-ctx-fill';
+      fill.style.width = `${ctxPct}%`;
+      track.appendChild(fill);
+      const ctxTxt = document.createElement('span');
+      ctxTxt.className = 'yz-m-ctx';
+      ctxTxt.textContent = `${ctxPct}%`;
+      ctxWrap.appendChild(track);
+      ctxWrap.appendChild(ctxTxt);
+      containerRight.appendChild(ctxWrap);
+
+      if (tier === 'full' || tier === 'wrapped') {
+        containerRight.appendChild(makeSep());
+        const item = document.createElement('span');
+        item.className = 'yz-m-item';
+        item.appendChild(createTinyIcon('M8 12.5V3.5M4.5 6.8L8 3.3l3.5 3.5'));
+        const out = document.createElement('span');
+        out.className = 'yz-m-out';
+        out.textContent = fmtK(m.outputTokens);
+        item.appendChild(out);
+        containerRight.appendChild(item);
       }
     } else {
-      pill.classList.remove('yz-pill-wrapped');
-      if (pill.parentElement !== leftGroup) {
-        leftGroup.appendChild(pill);
-      }
+      const ctxTxt = document.createElement('span');
+      ctxTxt.className = 'yz-m-ctx';
+      ctxTxt.textContent = `${ctxPct}%`;
+      containerRight.appendChild(ctxTxt);
     }
 
-    return pill;
+    const warnThreshold = Number(CFG.contextWarnTokens) || 220000;
+    return ctxPct >= 85 ? 'crit' : (ctxPct >= 60 || m.ctxUsed >= warnThreshold) ? 'warn' : 'ok';
   }
 
   function renderMetricsPill(data) {
     if (data !== undefined) window.__yz_last_metrics = data;
     const m = window.__yz_last_metrics;
-    const pill = mountMetricsPill();
-    if (!pill) return;
+    const mounted = mountMetricsPill();
+    if (!mounted) return;
+    const { pill, footer, leftGroup, avail } = mounted;
 
     if (!m || !m.outputTokens) {
       pill.style.display = 'none';
       return;
     }
 
-    pill.textContent = '';
     pill.title = '悬停查看本轮遥测与上下文明细';
+    const tierOrder = avail >= 210 ? ['full', 'compact', 'micro', 'wrapped']
+      : avail >= 115 ? ['compact', 'micro', 'wrapped']
+      : avail >= 56 ? ['micro', 'wrapped']
+      : ['wrapped'];
 
-    const dot = document.createElement('span');
-    dot.className = 'yz-pill-dot';
-    pill.appendChild(dot);
-
-    const ctxPct = m.ctxLimit > 0 ? Math.min(100, Math.round((m.ctxUsed / m.ctxLimit) * 100)) : 0;
-
-    if (m.tokPerSec) {
-      const tps = document.createElement('span');
-      tps.className = 'yz-m-tps';
-      tps.textContent = `⚡${Math.round(m.tokPerSec)}/s`;
-      pill.appendChild(tps);
+    let chosenTier = tierOrder[tierOrder.length - 1];
+    for (let idx = 0; idx < tierOrder.length; idx++) {
+      const tier = tierOrder[idx];
+      pill.textContent = '';
+      if (tier === 'wrapped') {
+        pill.classList.add('yz-pill-wrapped');
+        if (pill.parentElement !== footer.parentElement && footer.parentElement) {
+          footer.after(pill);
+        }
+        const leftBox = document.createElement('span');
+        leftBox.className = 'yz-pill-left';
+        const rightBox = document.createElement('span');
+        rightBox.className = 'yz-pill-right';
+        const ctxLevel = buildPillNodes(leftBox, rightBox, m, 'wrapped');
+        pill.appendChild(leftBox);
+        pill.appendChild(rightBox);
+        pill.setAttribute('data-ctx-level', ctxLevel);
+        pill.style.display = 'flex';
+        chosenTier = 'wrapped';
+        break;
+      } else {
+        pill.classList.remove('yz-pill-wrapped');
+        if (pill.parentElement !== leftGroup) {
+          leftGroup.appendChild(pill);
+        }
+        const ctxLevel = buildPillNodes(pill, pill, m, tier);
+        pill.setAttribute('data-ctx-level', ctxLevel);
+        pill.style.display = 'inline-flex';
+        const realW = Math.ceil(pill.getBoundingClientRect().width) + 8;
+        if (realW <= avail) {
+          chosenTier = tier;
+          break;
+        }
+      }
     }
-
-    if (m.ttftSec != null) {
-      const sep = document.createElement('span');
-      sep.className = 'yz-m-sep';
-      sep.textContent = '·';
-      pill.appendChild(sep);
-      const ttft = document.createElement('span');
-      ttft.className = 'yz-m-ttft';
-      ttft.textContent = `⏱${m.ttftSec.toFixed(1)}s`;
-      pill.appendChild(ttft);
-    }
-
-    const sep2 = document.createElement('span');
-    sep2.className = 'yz-m-sep';
-    sep2.textContent = '·';
-    pill.appendChild(sep2);
-
-    const ctxWrap = document.createElement('span');
-    ctxWrap.className = 'yz-ctx-wrap';
-    const track = document.createElement('span');
-    track.className = 'yz-ctx-track';
-    const fill = document.createElement('span');
-    fill.className = 'yz-ctx-fill';
-    fill.style.width = `${ctxPct}%`;
-    track.appendChild(fill);
-    const ctxTxt = document.createElement('span');
-    ctxTxt.className = 'yz-m-ctx';
-    ctxTxt.textContent = `${ctxPct}%`;
-    ctxWrap.appendChild(track);
-    ctxWrap.appendChild(ctxTxt);
-    pill.appendChild(ctxWrap);
-
-    const sep3 = document.createElement('span');
-    sep3.className = 'yz-m-sep';
-    sep3.textContent = '·';
-    pill.appendChild(sep3);
-
-    const out = document.createElement('span');
-    out.className = 'yz-m-out';
-    out.textContent = `✍${fmtK(m.outputTokens)}`;
-    pill.appendChild(out);
-
-    const warnThreshold = Number(CFG.contextWarnTokens) || 220000;
-    pill.setAttribute('data-ctx-level', ctxPct >= 85 ? 'crit' : (ctxPct >= 60 || m.ctxUsed >= warnThreshold) ? 'warn' : 'ok');
-
-    pill.style.display = 'inline-flex';
+    pill.setAttribute('data-tier', chosenTier);
   }
 
   let reqCounter = 0;

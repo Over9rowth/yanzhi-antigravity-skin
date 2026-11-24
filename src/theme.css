@@ -479,12 +479,12 @@ button[data-testid="send-button"],
   position: relative;
   display: none;
   align-items: center;
-  gap: 6px;
-  flex: 0 1 auto;
-  max-width: max-content;
-  min-width: 0;
+  gap: 5px;
+  flex: 0 0 auto;
+  width: fit-content;
+  max-width: 100%;
   height: 24px;
-  margin: 0 4px 0 6px;
+  margin: 0 2px 0 6px;
   padding: 0 9px 0 7px;
   border-radius: 999px;
   background-color: var(--yz-sidebar);
@@ -493,10 +493,9 @@ button[data-testid="send-button"],
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   font-weight: 500;
+  line-height: 1;
   color: var(--yz-muted);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   user-select: none;
   cursor: pointer;
   transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
@@ -509,12 +508,31 @@ button[data-testid="send-button"],
 }
 
 #yz-metrics-pill.yz-pill-wrapped {
+  display: flex;
   flex: 0 0 auto;
-  width: fit-content;
-  max-width: calc(100% - 12px);
-  height: 22px;
-  margin: 4px 6px 2px;
-  padding: 0 9px 0 7px;
+  justify-content: space-between;
+  width: calc(100% - 8px);
+  max-width: calc(100% - 8px);
+  height: 23px;
+  margin: 3px 4px 1px;
+  padding: 2px 8px 0;
+  border-radius: 0 0 10px 10px;
+  border: none;
+  border-top: 1px dashed var(--yz-border);
+  background-color: transparent;
+}
+
+#yz-metrics-pill.yz-pill-wrapped:hover {
+  border-color: var(--yz-accent);
+  background-color: var(--yz-callout-bg);
+}
+
+#yz-metrics-pill .yz-pill-left,
+#yz-metrics-pill .yz-pill-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
 #yz-metrics-pill .yz-pill-dot {
@@ -525,8 +543,30 @@ button[data-testid="send-button"],
   flex-shrink: 0;
 }
 
+#yz-metrics-pill .yz-pill-label {
+  font-family: var(--yz-font-sans) !important;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--yz-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 #yz-metrics-pill .yz-m-sep {
   opacity: 0.35;
+}
+
+#yz-metrics-pill .yz-m-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+#yz-metrics-pill .yz-m-ico {
+  width: 11px;
+  height: 11px;
+  opacity: 0.72;
+  flex-shrink: 0;
 }
 
 #yz-metrics-pill .yz-ctx-wrap {
@@ -536,7 +576,7 @@ button[data-testid="send-button"],
 }
 
 #yz-metrics-pill .yz-ctx-track {
-  width: 24px;
+  width: 22px;
   height: 4px;
   border-radius: 999px;
   background-color: var(--yz-border-strong);
