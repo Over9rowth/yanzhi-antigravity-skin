@@ -102,6 +102,10 @@
       try { document.removeEventListener('keydown', window.__yz_dash_keydown); } catch {}
       window.__yz_dash_keydown = null;
     }
+    if (window.__yz_effort_observer) {
+      try { window.__yz_effort_observer.disconnect(); } catch {}
+      window.__yz_effort_observer = null;
+    }
   }
 
   if (!ENABLED) {
@@ -110,6 +114,14 @@
       const el = document.getElementById(id);
       if (el) el.remove();
     }
+    try {
+      const cards = document.querySelectorAll('.yz-effort-slider-card');
+      for (let i = 0; i < cards.length; i++) cards[i].remove();
+      const enhanced = document.querySelectorAll('.yz-effort-enhanced');
+      for (let i = 0; i < enhanced.length; i++) enhanced[i].classList.remove('yz-effort-enhanced');
+      const xh = document.querySelectorAll('[data-yz-xhigh]');
+      for (let i = 0; i < xh.length; i++) xh[i].removeAttribute('data-yz-xhigh');
+    } catch {}
     root.removeAttribute('data-yz-mode');
     root.removeAttribute('data-yz-font');
     root.style.removeProperty('--yz-chat-font-size');
@@ -1388,6 +1400,262 @@
   }
 
   // --------------------------------------------------------------------------
+  // 3.5 GPT 风格星云推理强度滑块 (.yz-effort-slider-card)
+  // --------------------------------------------------------------------------
+  function tierForEffortIndex(idx, count) {
+    if (count <= 1) return 3;
+    if (count === 2) return idx === 0 ? 1 : 3;
+    if (count === 3) return idx === 0 ? 0 : idx === 1 ? 1 : 3;
+    return Math.min(3, Math.max(0, Math.round((idx / (count - 1)) * 3)));
+  }
+
+  function descForEffort(key, tier) {
+    if (key === 'low' || tier === 0) return '极速响应 · 低额度消耗';
+    if (key === 'medium' || tier === 1) return '均衡速度 · 日常推荐';
+    if (key === 'high' || tier === 2) return '深度推理 · 复杂任务';
+    return '极限思考 · 高额度消耗';
+  }
+
+  const EFFORT_OPT_SELECTOR =
+    '[data-testid="model-selector-effort-option"], [data-testid="orchestrator-picker-effort"], [role="menuitemradio"] [data-effort]';
+
+  function enhanceEffortMenu(menu) {
+    if (!menu || menu.querySelector('.yz-effort-slider-card')) return;
+    const radios = Array.from(menu.querySelectorAll('[role="menuitemradio"]'));
+    if (radios.length < 2 || !radios.every((el) => !!el.querySelector('[data-effort]'))) return;
+
+    const options = radios.map((el) => {
+      const optSpan = el.querySelector('[data-effort]');
+      const label = (optSpan ? optSpan.textContent : el.textContent || '').trim();
+      const key = ((optSpan && optSpan.getAttribute('data-effort')) || label).toLowerCase();
+      return { el, label, key };
+    });
+
+    const openRows = Array.from(
+      document.querySelectorAll('[role="menuitem"][data-popup-open], [role="menuitem"][aria-expanded="true"]')
+    ).filter((el) => !menu.contains(el));
+    const openRow = openRows[openRows.length - 1] || null;
+
+    const modelName =
+      (openRow && openRow.querySelector('[data-model-base]')?.getAttribute('data-model-base')) ||
+      (openRow && openRow.querySelector('span.truncate.text-left')?.textContent?.trim()) ||
+      'Thinking Effort';
+
+    let activeIdx = radios.findIndex((el) => el.getAttribute('aria-checked') === 'true');
+    if (activeIdx < 0 && openRow) {
+      const hint = (openRow.querySelector('span.opacity-70')?.textContent || '').trim().toLowerCase();
+      if (hint) {
+        activeIdx = options.findIndex((o) => o.key === hint || o.label.toLowerCase() === hint);
+      }
+    }
+    if (activeIdx < 0) {
+      const medIdx = options.findIndex((o) => o.key === 'medium');
+      activeIdx = medIdx >= 0 ? medIdx : 0;
+    }
+
+    const card = document.createElement('div');
+    card.className = 'yz-effort-slider-card';
+    for (const evName of ['mousedown', 'pointerdown', 'click']) {
+      card.addEventListener(evName, (e) => e.stopPropagation());
+    }
+
+    const top = document.createElement('div');
+    top.className = 'yz-ef-top';
+
+    const badge = document.createElement('div');
+    badge.className = 'yz-ef-badge';
+    const badgeHead = document.createElement('div');
+    badgeHead.className = 'yz-ef-badge-head';
+    const levelEl = document.createElement('div');
+    levelEl.className = 'yz-ef-level';
+    const modelEl = document.createElement('div');
+    modelEl.className = 'yz-ef-model';
+    modelEl.textContent = modelName;
+    badgeHead.appendChild(levelEl);
+    badgeHead.appendChild(modelEl);
+    const descEl = document.createElement('div');
+    descEl.className = 'yz-ef-desc';
+    badge.appendChild(badgeHead);
+    badge.appendChild(descEl);
+
+    top.appendChild(badge);
+
+    const track = document.createElement('div');
+    track.className = 'yz-ef-track';
+    const dots = document.createElement('div');
+    dots.className = 'yz-ef-dots';
+    for (let i = 0; i < options.length; i++) {
+      const dot = document.createElement('span');
+      dot.className = 'yz-ef-dot';
+      dots.appendChild(dot);
+    }
+
+    const fill = document.createElement('div');
+    fill.className = 'yz-ef-fill';
+    const stars = document.createElement('div');
+    stars.className = 'yz-ef-stars';
+    const thumb = document.createElement('div');
+    thumb.className = 'yz-ef-thumb';
+    fill.appendChild(stars);
+    fill.appendChild(thumb);
+    track.appendChild(dots);
+    track.appendChild(fill);
+
+    const labelsRow = document.createElement('div');
+    labelsRow.className = 'yz-ef-labels';
+    const stepBtns = options.map((opt, idx) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'yz-ef-step-btn';
+      b.textContent = opt.label.replace(/^Extra High$/i, 'XHigh');
+      b.title = opt.label;
+      b.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        activeIdx = idx;
+        updateVisual(idx, null);
+        options[idx].el.click();
+      });
+      labelsRow.appendChild(b);
+      return b;
+    });
+
+    function updateVisual(idx, dragRatio = null) {
+      const count = options.length;
+      const tier = tierForEffortIndex(idx, count);
+      const frac = dragRatio !== null ? Math.min(1, Math.max(0, dragRatio)) : (count > 1 ? idx / (count - 1) : 1);
+      card.setAttribute('data-tier', String(tier));
+      levelEl.textContent = options[idx].label;
+      descEl.textContent = descForEffort(options[idx].key, tier);
+      fill.style.width = `calc(30px + (100% - 30px) * ${frac.toFixed(4)})`;
+      for (let i = 0; i < stepBtns.length; i++) {
+        stepBtns[i].setAttribute('data-active', i === idx ? 'true' : 'false');
+      }
+    }
+
+    let dragging = false;
+    let dragIdx = activeIdx;
+    function calcFromPointer(clientX) {
+      const rect = track.getBoundingClientRect();
+      const usable = Math.max(1, rect.width - 30);
+      const frac = Math.min(1, Math.max(0, (clientX - rect.left - 15) / usable));
+      const idx = Math.round(frac * (options.length - 1));
+      return { frac, idx };
+    }
+
+    track.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dragging = true;
+      card.setAttribute('data-dragging', 'true');
+      try { track.setPointerCapture(e.pointerId); } catch {}
+      const { frac, idx } = calcFromPointer(e.clientX);
+      dragIdx = idx;
+      updateVisual(idx, frac);
+    });
+
+    track.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      e.preventDefault();
+      const { frac, idx } = calcFromPointer(e.clientX);
+      dragIdx = idx;
+      updateVisual(idx, frac);
+    });
+
+    const endDrag = (commit) => {
+      if (!dragging) return;
+      dragging = false;
+      card.removeAttribute('data-dragging');
+      activeIdx = dragIdx;
+      updateVisual(activeIdx, null);
+      if (commit && options[activeIdx]) {
+        options[activeIdx].el.click();
+      }
+    };
+
+    track.addEventListener('pointerup', (e) => {
+      e.stopPropagation();
+      endDrag(true);
+    });
+    track.addEventListener('pointercancel', () => endDrag(false));
+
+    updateVisual(activeIdx, null);
+    card.appendChild(top);
+    card.appendChild(track);
+    card.appendChild(labelsRow);
+    menu.classList.add('yz-effort-enhanced');
+    menu.appendChild(card);
+  }
+
+  const EFFORT_BADGE_SCOPE =
+    '[data-testid="model-selector-trigger"], [role="menuitem"], button[aria-haspopup="menu"], [data-testid="orchestrator-picker"]';
+
+  function syncXHighBadge(rootEl) {
+    if (!rootEl || rootEl.nodeType !== 1) return;
+    const list =
+      rootEl.matches && rootEl.matches('span.opacity-70') && rootEl.closest && rootEl.closest(EFFORT_BADGE_SCOPE)
+        ? [rootEl]
+        : rootEl.querySelectorAll
+          ? rootEl.querySelectorAll(
+              '[data-testid="model-selector-trigger"] span.opacity-70, [role="menuitem"] span.opacity-70, button[aria-haspopup="menu"] span.opacity-70, [data-testid="orchestrator-picker"] span.opacity-70'
+            )
+          : [];
+    for (let i = 0; i < list.length; i++) {
+      const sp = list[i];
+      const txt = (sp.textContent || '').trim().toLowerCase();
+      if (txt === 'extra high' || txt === 'xhigh') {
+        if (sp.getAttribute('data-yz-xhigh') !== 'true') sp.setAttribute('data-yz-xhigh', 'true');
+      } else if (sp.hasAttribute('data-yz-xhigh')) {
+        sp.removeAttribute('data-yz-xhigh');
+      }
+    }
+  }
+
+  function setupEffortSliderEnhancer() {
+    if (window.__yz_effort_observer) {
+      try { window.__yz_effort_observer.disconnect(); } catch {}
+    }
+    const scanNode = (rootEl) => {
+      if (!rootEl || rootEl.nodeType !== 1) return;
+      syncXHighBadge(rootEl);
+      if (rootEl.matches && rootEl.matches(EFFORT_OPT_SELECTOR)) {
+        const m = rootEl.closest('[role="menu"]');
+        if (m) enhanceEffortMenu(m);
+      } else if (rootEl.querySelectorAll) {
+        const opts = rootEl.querySelectorAll(EFFORT_OPT_SELECTOR);
+        const seen = new Set();
+        for (let k = 0; k < opts.length; k++) {
+          const m = opts[k].closest('[role="menu"]');
+          if (m && !seen.has(m)) {
+            seen.add(m);
+            enhanceEffortMenu(m);
+          }
+        }
+      }
+    };
+    scanNode(document.body);
+    if (!document.body || typeof MutationObserver !== 'function') return;
+    window.__yz_effort_observer = new MutationObserver((muts) => {
+      for (let i = 0; i < muts.length; i++) {
+        const m = muts[i];
+        if (m.type === 'characterData') {
+          const p = m.target && m.target.parentElement;
+          if (p) syncXHighBadge(p);
+          continue;
+        }
+        if (m.target && m.target.nodeType === 1) {
+          syncXHighBadge(m.target);
+        }
+        const added = m.addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          scanNode(added[j]);
+        }
+      }
+    });
+    window.__yz_effort_observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+
+  // --------------------------------------------------------------------------
   // 4. 独立原创汉化引擎（WeakMap 可逆还原 + 严密隔离正文/代码/公式）
   // --------------------------------------------------------------------------
   const exactMap = Object.create(null);
@@ -1408,7 +1676,7 @@
     '[data-testid="conversation-row-sidebar"] a[href^="/c/"]',
     '[data-testid="conversation-row-sidebar"] span.truncate',
     '#yz-metrics-pill', '#yz-metrics-tooltip', '#yz-study-toolbar',
-    '#yz-token-dashboard-backdrop', '#yz-heat-tip'
+    '#yz-token-dashboard-backdrop', '#yz-heat-tip', '.yz-effort-slider-card'
   ].join(', ');
 
   function isExcluded(el) {
@@ -1609,6 +1877,7 @@
   mountMetricsPill();
   renderMetricsPill();
   requestMetricsUpdate();
+  setupEffortSliderEnhancer();
 
   window.__yz_toolbar_timer = setInterval(ensureToolbar, 2000);
   window.__yz_metrics_timer = setInterval(requestMetricsUpdate, 2500);
