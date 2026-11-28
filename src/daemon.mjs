@@ -16,6 +16,7 @@ const ROOT_DIR = path.resolve(__dirname, '..');
 const SRC_DIR = path.join(ROOT_DIR, 'src');
 const CONFIG_PATH = path.join(ROOT_DIR, 'config.json');
 const PID_PATH = path.join(ROOT_DIR, 'daemon.pid');
+const TOKEN_CACHE_PATH = path.join(ROOT_DIR, 'daily_tokens_cache.json');
 
 const RUN_ONCE = process.argv.includes('--once');
 
@@ -154,6 +155,17 @@ function parseGenMetadataBlob(buf) {
   const modelField = wrap.nested.find((f) => f.fn === 19 && f.wt === 2);
   const model = modelField ? modelField.buf.toString('utf8') : '';
 
+  let lastStepIdx = null;
+  for (const f of wrap.nested) {
+    if (f.fn === 20 && f.nested) {
+      const k = f.nested.find((x) => x.fn === 1 && x.wt === 2)?.buf?.toString('utf8');
+      if (k === 'last_step_index') {
+        const v = f.nested.find((x) => x.fn === 2 && x.wt === 2)?.buf?.toString('utf8');
+        if (v && /^\d+$/.test(v)) lastStepIdx = parseInt(v, 10);
+      }
+    }
+  }
+
   return {
     model,
     outputTokens,
@@ -164,8 +176,214 @@ function parseGenMetadataBlob(buf) {
     ctxUsed,
     ctxLimit,
     ttftSec,
-    durationSec
+    durationSec,
+    lastStepIdx
   };
+}
+
+function parseStepTimestampMs(buf) {
+  const top = decodeProto(buf, 0);
+  if (!top) return null;
+  const tsMsg = top.find((f) => f.fn === 1 && f.nested);
+  if (!tsMsg) return null;
+  const sec = tsMsg.nested.find((f) => f.fn === 1 && f.wt === 0)?.num || 0;
+  return sec > 1700000000 && sec < 2100000000 ? sec * 1000 : null;
+}
+
+function formatLocalDate(tsMs) {
+  const dt = new Date(tsMs);
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function extractDbDailyTokens(dbPath, fallbackTs) {
+  let db = null;
+  const perDay = Object.create(null);
+  const perDayModels = Object.create(null);
+  try {
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    const stepTsMap = new Map();
+    let latestStepTs = fallbackTs;
+    for (const s of db.prepare('SELECT idx, metadata FROM steps').all()) {
+      if (!s.metadata) continue;
+      const ts = parseStepTimestampMs(Buffer.from(s.metadata));
+      if (ts) {
+        stepTsMap.set(s.idx, ts);
+        latestStepTs = ts;
+      }
+    }
+    const gms = db.prepare('SELECT idx, data FROM gen_metadata ORDER BY idx ASC').all();
+    for (const g of gms) {
+      if (!g.data) continue;
+      const parsed = parseGenMetadataBlob(Buffer.from(g.data));
+      if (!parsed) continue;
+      let ts = null;
+      if (parsed.lastStepIdx != null) {
+        if (stepTsMap.has(parsed.lastStepIdx)) {
+          ts = stepTsMap.get(parsed.lastStepIdx);
+        } else {
+          for (let k = parsed.lastStepIdx; k >= 0; k--) {
+            if (stepTsMap.has(k)) {
+              ts = stepTsMap.get(k);
+              break;
+            }
+          }
+        }
+      }
+      if (!ts) ts = latestStepTs;
+      const dateStr = formatLocalDate(ts);
+      if (!perDay[dateStr]) perDay[dateStr] = [0, 0, 0, 0, 0, 0];
+      const rec = perDay[dateStr];
+      rec[0] += parsed.inputUncached;
+      rec[1] += parsed.inputCached;
+      rec[2] += parsed.outputTokens;
+      rec[3] += parsed.thinkingTokens;
+      rec[4] += parsed.visibleTokens;
+      rec[5] += 1;
+
+      const modelKey = (parsed.model || '').replace(/[^\x20-\x7e]/g, '').trim().slice(0, 64) || 'unknown';
+      if (!perDayModels[dateStr]) perDayModels[dateStr] = Object.create(null);
+      if (!perDayModels[dateStr][modelKey]) perDayModels[dateStr][modelKey] = [0, 0, 0, 0];
+      const mRec = perDayModels[dateStr][modelKey];
+      mRec[0] += parsed.inputUncached;
+      mRec[1] += parsed.inputCached;
+      mRec[2] += parsed.outputTokens;
+      mRec[3] += 1;
+    }
+    return { days: perDay, models: perDayModels };
+  } catch {
+    return null;
+  } finally {
+    try { db?.close(); } catch {}
+  }
+}
+
+let dailyTokenCache = null;
+let lastTokenScanAt = 0;
+let cachedTokenStats = null;
+let cachedTokenSig = '';
+
+function queryDailyTokenStats(forceRefresh = false) {
+  if (!DatabaseSync) return { stats: null, sig: 'no-sqlite' };
+  const now = Date.now();
+  if (!forceRefresh && cachedTokenStats && now - lastTokenScanAt < 8000) {
+    return { stats: cachedTokenStats, sig: cachedTokenSig };
+  }
+  lastTokenScanAt = now;
+
+  if (!dailyTokenCache) {
+    const raw = readJsonSafe(TOKEN_CACHE_PATH, null);
+    dailyTokenCache = raw && raw.v === 2 && typeof raw.files === 'object' ? raw : { v: 2, files: {} };
+  }
+
+  const convDir = path.join(os.homedir(), '.gemini', 'antigravity', 'conversations');
+  if (!fs.existsSync(convDir)) return { stats: null, sig: 'no-dir' };
+
+  let files = [];
+  try {
+    files = fs.readdirSync(convDir).filter((f) => f.endsWith('.db'));
+  } catch {
+    return { stats: cachedTokenStats, sig: cachedTokenSig };
+  }
+
+  const presentSet = new Set(files);
+  let cacheDirty = false;
+
+  for (const oldKey of Object.keys(dailyTokenCache.files)) {
+    if (!presentSet.has(oldKey)) {
+      delete dailyTokenCache.files[oldKey];
+      cacheDirty = true;
+    }
+  }
+
+  for (const file of files) {
+    const fp = path.join(convDir, file);
+    let st;
+    try {
+      st = fs.statSync(fp);
+    } catch {
+      continue;
+    }
+    const sig = `${Math.trunc(st.mtimeMs)}:${st.size}`;
+    const existing = dailyTokenCache.files[file];
+    if (existing && existing.sig === sig && existing.days && existing.models) continue;
+
+    const extracted = extractDbDailyTokens(fp, st.mtimeMs);
+    if (extracted) {
+      dailyTokenCache.files[file] = { sig, days: extracted.days, models: extracted.models };
+      cacheDirty = true;
+    }
+  }
+
+  if (cacheDirty) {
+    try {
+      fs.writeFileSync(TOKEN_CACHE_PATH, JSON.stringify(dailyTokenCache), 'utf8');
+    } catch {}
+  }
+
+  const totalsByDay = Object.create(null);
+  const modelsByDay = Object.create(null);
+  let grandTotal = 0;
+  let totalCalls = 0;
+
+  for (const entry of Object.values(dailyTokenCache.files)) {
+    if (!entry || !entry.days) continue;
+    for (const [dateStr, arr] of Object.entries(entry.days)) {
+      if (!Array.isArray(arr) || arr.length < 6) continue;
+      if (!totalsByDay[dateStr]) totalsByDay[dateStr] = [0, 0, 0, 0, 0, 0];
+      const dst = totalsByDay[dateStr];
+      dst[0] += Number(arr[0]) || 0;
+      dst[1] += Number(arr[1]) || 0;
+      dst[2] += Number(arr[2]) || 0;
+      dst[3] += Number(arr[3]) || 0;
+      dst[4] += Number(arr[4]) || 0;
+      dst[5] += Number(arr[5]) || 0;
+    }
+    if (entry.models) {
+      for (const [dateStr, mMap] of Object.entries(entry.models)) {
+        if (!mMap || typeof mMap !== 'object') continue;
+        if (!modelsByDay[dateStr]) modelsByDay[dateStr] = Object.create(null);
+        for (const [mKey, mArr] of Object.entries(mMap)) {
+          if (!Array.isArray(mArr) || mArr.length < 4) continue;
+          if (!modelsByDay[dateStr][mKey]) modelsByDay[dateStr][mKey] = [0, 0, 0, 0];
+          const md = modelsByDay[dateStr][mKey];
+          md[0] += Number(mArr[0]) || 0;
+          md[1] += Number(mArr[1]) || 0;
+          md[2] += Number(mArr[2]) || 0;
+          md[3] += Number(mArr[3]) || 0;
+        }
+      }
+    }
+  }
+
+  const sortedDates = Object.keys(totalsByDay).sort();
+  const recentDates = sortedDates.slice(-365);
+  const days = Object.create(null);
+  const dayModels = Object.create(null);
+  for (const d of recentDates) {
+    const a = totalsByDay[d];
+    const total = a[0] + a[1] + a[2];
+    grandTotal += total;
+    totalCalls += a[5];
+    days[d] = [total, a[0], a[1], a[2], a[3], a[5]];
+
+    const mRaw = modelsByDay[d];
+    if (mRaw) {
+      const mOut = Object.create(null);
+      for (const [mk, mv] of Object.entries(mRaw)) {
+        mOut[mk] = [mv[0] + mv[1] + mv[2], mv[0] + mv[2], mv[2], mv[3]];
+      }
+      dayModels[d] = mOut;
+    }
+  }
+
+  const today = formatLocalDate(now);
+  const sig = `${today}|v2|${recentDates.length}|${grandTotal}|${totalCalls}`;
+  cachedTokenSig = sig;
+  cachedTokenStats = { today, grandTotal, totalCalls, days, dayModels };
+  return { stats: cachedTokenStats, sig };
 }
 
 function queryConversationMetrics(cascadeId) {
@@ -285,7 +503,8 @@ function buildInjectBundle(forceRebuild = false) {
     path.join(SRC_DIR, 'runtime.js'),
     path.join(SRC_DIR, 'i18n.json')
   ];
-  const sig = files.map(getFileSig).join('|');
+  const tokenRes = queryDailyTokenStats(forceRebuild);
+  const sig = files.map(getFileSig).join('|') + '|' + tokenRes.sig;
   if (!forceRebuild && sig === cachedSig && cachedScript) {
     return { changed: false, script: cachedScript, version: cachedVersion };
   }
@@ -294,10 +513,11 @@ function buildInjectBundle(forceRebuild = false) {
   const cssText = readTextSafe(path.join(SRC_DIR, 'theme.css'), '');
   const runtimeTpl = readTextSafe(path.join(SRC_DIR, 'runtime.js'), '');
   const dict = readJsonSafe(path.join(SRC_DIR, 'i18n.json'), {});
+  const tokenStats = tokenRes.stats;
 
   const digest = crypto
     .createHash('sha256')
-    .update(cssText + runtimeTpl + JSON.stringify(config) + JSON.stringify(dict))
+    .update(cssText + runtimeTpl + JSON.stringify(config) + JSON.stringify(dict) + tokenRes.sig)
     .digest('hex')
     .slice(0, 8);
   const version = `yanzhi-1.1.0-${digest}`;
@@ -306,7 +526,8 @@ function buildInjectBundle(forceRebuild = false) {
     enabled: config.enabled !== false,
     config,
     cssText,
-    dict
+    dict,
+    tokenStats
   };
 
   cachedSig = sig;
@@ -344,6 +565,15 @@ function attachTarget(target, script, version) {
       const msg = JSON.parse(String(ev.data));
       if (msg.method === 'Runtime.bindingCalled' && msg.params?.name === '__yzMetricsQuery') {
         const req = JSON.parse(msg.params.payload || '{}');
+        if (req.wantDaily) {
+          const fresh = queryDailyTokenStats(true);
+          if (fresh.stats) {
+            sendCdp(ws, state.msgSeq++, 'Runtime.evaluate', {
+              expression: `window.__yzOnDailyTokensResult && window.__yzOnDailyTokensResult(${JSON.stringify(fresh.stats)})`,
+              silent: true
+            });
+          }
+        }
         const metrics = queryConversationMetrics(req.cascadeId);
         if (metrics) {
           sendCdp(ws, state.msgSeq++, 'Runtime.evaluate', {

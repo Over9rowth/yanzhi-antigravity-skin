@@ -405,7 +405,6 @@ async function cmdInstall() {
 }
 
 async function cmdEnsure() {
-  try { fs.readFileSync(0, 'utf8'); } catch {}
   patchWindowsShortcuts(true);
   const daemonPath = path.join(INSTALL_DIR, 'src', 'daemon.mjs');
   if (!isDaemonAlive() && fs.existsSync(daemonPath)) {

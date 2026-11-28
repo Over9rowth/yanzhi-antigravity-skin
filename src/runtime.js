@@ -12,6 +12,8 @@
   const FEATURES = Object.assign({ theme: true, metrics: true, i18n: true, toolbar: true }, CFG.features || {});
   const CSS_TEXT = boot.cssText || '';
   const DICT_RAW = boot.dict && typeof boot.dict === 'object' ? boot.dict : {};
+  const TOKEN_STATS = boot.tokenStats && typeof boot.tokenStats === 'object' ? boot.tokenStats : null;
+  window.__yz_token_stats = TOKEN_STATS;
 
   const MODE_KEY = 'yz_study_mode';
   const FONT_KEY = 'yz_study_font';
@@ -50,6 +52,25 @@
     } catch {}
   }
 
+  function syncTitleBarOverlay(mode, active) {
+    try {
+      const en = window.electronNative;
+      if (!en || typeof en.setTitleBarOverlay !== 'function' || en.customWindowControls === true) return;
+      const isDark = mode === 'dark';
+      if (!active) {
+        en.setTitleBarOverlay({
+          color: isDark ? '#131313' : '#F3F3F3',
+          symbolColor: isDark ? '#FAFAFA' : '#27272A'
+        });
+        return;
+      }
+      en.setTitleBarOverlay({
+        color: isDark ? '#151714' : '#ECE9DF',
+        symbolColor: isDark ? '#DDD9CE' : '#252724'
+      });
+    } catch {}
+  }
+
   function clearTimers() {
     if (window.__yz_i18n_observer) {
       try { window.__yz_i18n_observer.disconnect(); } catch {}
@@ -73,11 +94,19 @@
       try { clearInterval(window.__yz_metrics_timer); } catch {}
       window.__yz_metrics_timer = null;
     }
+    if (window.__yz_tbo_timeout) {
+      try { clearTimeout(window.__yz_tbo_timeout); } catch {}
+      window.__yz_tbo_timeout = null;
+    }
+    if (window.__yz_dash_keydown) {
+      try { document.removeEventListener('keydown', window.__yz_dash_keydown); } catch {}
+      window.__yz_dash_keydown = null;
+    }
   }
 
   if (!ENABLED) {
     clearTimers();
-    for (const id of ['yz-theme-style', 'yz-study-toolbar', 'yz-metrics-pill', 'yz-metrics-tooltip']) {
+    for (const id of ['yz-theme-style', 'yz-study-toolbar', 'yz-metrics-pill', 'yz-metrics-tooltip', 'yz-token-dashboard-backdrop', 'yz-heat-tip']) {
       const el = document.getElementById(id);
       if (el) el.remove();
     }
@@ -85,6 +114,7 @@
     root.removeAttribute('data-yz-font');
     root.style.removeProperty('--yz-chat-font-size');
     restoreTranslations(document.body);
+    syncTitleBarOverlay(document.body && document.body.classList.contains('theme-dark') ? 'dark' : 'light', false);
     window.__yz_version = VERSION + '-disabled';
     return;
   }
@@ -130,8 +160,16 @@
     const mode = getSaved(MODE_KEY, defaultMode);
     const font = getSaved(FONT_KEY, CFG.font === 'serif' ? 'serif' : 'sans');
 
-    root.setAttribute('data-yz-mode', mode === 'dark' ? 'dark' : 'light');
+    const activeMode = mode === 'dark' ? 'dark' : 'light';
+    root.setAttribute('data-yz-mode', activeMode);
     root.setAttribute('data-yz-font', font === 'serif' ? 'serif' : 'sans');
+    syncTitleBarOverlay(activeMode, true);
+    if (window.__yz_tbo_timeout) {
+      try { clearTimeout(window.__yz_tbo_timeout); } catch {}
+    }
+    window.__yz_tbo_timeout = setTimeout(() => {
+      syncTitleBarOverlay(root.getAttribute('data-yz-mode') === 'dark' ? 'dark' : 'light', true);
+    }, 1200);
 
     const bar = document.getElementById('yz-study-toolbar');
     if (bar) {
@@ -140,7 +178,7 @@
         const b = btns[i];
         const act = b.getAttribute('data-yz-action');
         const val = b.getAttribute('data-yz-value');
-        const active = (act === 'mode' && val === (mode === 'dark' ? 'dark' : 'light')) ||
+        const active = (act === 'mode' && val === activeMode) ||
                        (act === 'font' && val === (font === 'serif' ? 'serif' : 'sans'));
         b.setAttribute('data-active', active ? 'true' : 'false');
       }
@@ -159,6 +197,7 @@
       e.stopPropagation();
       setSaved(action === 'mode' ? MODE_KEY : FONT_KEY, value);
       applyVisualPrefs();
+      renderTokenDashboard();
     });
     return btn;
   }
@@ -174,7 +213,8 @@
     if (!host) return;
 
     let bar = document.getElementById('yz-study-toolbar');
-    if (!bar) {
+    if (!bar || !bar.querySelector('[data-yz-action="dashboard"]')) {
+      if (bar) bar.remove();
       bar = document.createElement('div');
       bar.id = 'yz-study-toolbar';
 
@@ -185,11 +225,29 @@
 
       const gFont = document.createElement('div');
       gFont.className = 'yz-btn-group';
-      gFont.appendChild(makeToolbarBtn('font', 'sans', '黑体', '正文：Anthropic Sans + Noto Sans SC'));
-      gFont.appendChild(makeToolbarBtn('font', 'serif', '宋体', '正文：Anthropic Serif + Noto Serif SC'));
+      gFont.appendChild(makeToolbarBtn('font', 'sans', '黑', '正文：Anthropic Sans + Noto Sans SC'));
+      gFont.appendChild(makeToolbarBtn('font', 'serif', '宋', '正文：Anthropic Serif + Noto Serif SC'));
+
+      const gDash = document.createElement('div');
+      gDash.className = 'yz-btn-group';
+      const dashBtn = document.createElement('button');
+      dashBtn.type = 'button';
+      dashBtn.title = '打开每日 Token 用量日历热力图看板';
+      dashBtn.setAttribute('data-yz-action', 'dashboard');
+      dashBtn.appendChild(createTinyIcon('M2.5 3.5h11v10h-11zM2.5 6.8h11M6.2 6.8v6.7M9.8 6.8v6.7'));
+      const dashTxt = document.createElement('span');
+      dashTxt.textContent = '用量';
+      dashBtn.appendChild(dashTxt);
+      dashBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openTokenDashboard();
+      });
+      gDash.appendChild(dashBtn);
 
       bar.appendChild(gMode);
       bar.appendChild(gFont);
+      bar.appendChild(gDash);
       host.insertBefore(bar, settingsBtn);
     } else if (bar.parentElement !== host) {
       host.insertBefore(bar, settingsBtn);
@@ -202,6 +260,7 @@
   // --------------------------------------------------------------------------
   function fmtK(n) {
     const v = Number(n) || 0;
+    if (v >= 1_000_000_000) return (v / 1_000_000_000).toFixed(2).replace(/\.?0+$/, '') + 'B';
     if (v >= 1_000_000) return (v / 1_000_000).toFixed(2).replace(/\.?0+$/, '') + 'M';
     if (v >= 1_000) return (v / 1_000).toFixed(v >= 10_000 ? 0 : 1).replace(/\.0$/, '') + 'k';
     return String(Math.round(v));
@@ -446,7 +505,7 @@
       const tt = document.getElementById('yz-metrics-tooltip');
       if (tt) tt.setAttribute('data-visible', 'false');
     };
-    pill.onclick = null;
+    pill.onclick = () => openTokenDashboard();
 
     const { avail } = measureFooterSpace(footer, leftGroup, rightGroup, pill);
     return { pill, footer, leftGroup, avail };
@@ -543,7 +602,7 @@
       return;
     }
 
-    pill.title = '悬停查看本轮遥测与上下文明细';
+    pill.title = '悬停查看本轮遥测；点击打开每日 Token 用量看板';
     const tierOrder = avail >= 210 ? ['full', 'compact', 'micro', 'wrapped']
       : avail >= 115 ? ['compact', 'micro', 'wrapped']
       : avail >= 56 ? ['micro', 'wrapped']
@@ -586,6 +645,719 @@
     }
     pill.setAttribute('data-tier', chosenTier);
   }
+
+  const BUDGET_KEY = 'yz_daily_token_budget';
+  let dashMetricMode = 'total';
+  let dashModelRange = 'day';
+  let dashSelectedDate = '';
+  let dashBudgetEditing = false;
+
+  function getDailyBudget() {
+    try {
+      const raw = localStorage.getItem(BUDGET_KEY);
+      if (raw !== null) {
+        const n = Number(raw);
+        return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+      }
+    } catch {}
+    const cfgVal = Number(CFG.dailyTokenBudget || 0);
+    return Number.isFinite(cfgVal) && cfgVal > 0 ? Math.round(cfgVal) : 0;
+  }
+
+  function setDailyBudget(tokens) {
+    try {
+      if (tokens > 0) localStorage.setItem(BUDGET_KEY, String(Math.round(tokens)));
+      else localStorage.removeItem(BUDGET_KEY);
+    } catch {}
+  }
+
+  function fmtModelName(raw) {
+    const s = String(raw || '').trim();
+    if (!s || s === 'unknown') return '未知模型';
+    const exact = {
+      'gemini-4-hydrogen': 'Hydrogen',
+      'gemini-4-hydrogen-medium': 'Hydrogen (Med)',
+      'gemini-4-hydrogen-tiered-high': 'Hydrogen (High)',
+      'gemini-4-hydrogen-tiered-xhigh': 'Hydrogen (XHigh)',
+      'gemini-4-neon': 'Neon',
+      'gemini-4-neon-high': 'Neon (High)',
+      'gemini-4-neon-xhigh': 'Neon (XHigh)',
+      'gemini-pro-orchestrator-neon': 'Neon Orchestrator',
+      'gemini-4-argon': 'Argon',
+      'gemini-4-argon-medium': 'Argon (Med)',
+      'gemini-4-argon-trial': 'Argon (Trial)',
+      'gemini-4-carbon': 'Carbon',
+      'gemini-3.8-flash-control': '3.8 Flash Control',
+      'gemini-3.8-flash-tiered': '3.8 Flash Tiered',
+      'gemini-3.8-flash-n': '3.8 Flash N',
+      'gemini-3.8-flash-k': '3.8 Flash K',
+      '__other__': '其他模型'
+    };
+    if (exact[s]) return exact[s];
+    return s.replace(/^gemini-/i, '').replace(/^MODEL_/, '');
+  }
+
+  function fmtHitPct(uncached, cached) {
+    const totalIn = (uncached || 0) + (cached || 0);
+    if (totalIn <= 0) return '—';
+    return ((cached / totalIn) * 100).toFixed(1) + '%';
+  }
+
+  function getModelMetricVal(mArr, mode) {
+    if (!Array.isArray(mArr)) return 0;
+    if (mode === 'net') return mArr[1] || 0;
+    if (mode === 'output') return mArr[2] || 0;
+    return mArr[0] || 0;
+  }
+
+  function aggregateModels(stats, selectedDate, range, mode) {
+    const dayModels = (stats && stats.dayModels) || {};
+    const todayDt = parseYmdLocal((stats && stats.today) || formatDateYmd(new Date()));
+    let dateKeys = [];
+    if (range === 'day') {
+      dateKeys = selectedDate && dayModels[selectedDate] ? [selectedDate] : [];
+    } else if (range === '7d' || range === '30d') {
+      const span = range === '7d' ? 7 : 30;
+      for (let i = 0; i < span; i++) {
+        const dt = new Date(todayDt);
+        dt.setDate(dt.getDate() - i);
+        const k = formatDateYmd(dt);
+        if (dayModels[k]) dateKeys.push(k);
+      }
+    } else {
+      dateKeys = Object.keys(dayModels);
+    }
+
+    const sums = Object.create(null);
+    for (const dk of dateKeys) {
+      const map = dayModels[dk];
+      if (!map) continue;
+      for (const [mk, mv] of Object.entries(map)) {
+        const v = getModelMetricVal(mv, mode);
+        const c = (mv && mv[3]) || 0;
+        if (v <= 0 && c <= 0) continue;
+        if (!sums[mk]) sums[mk] = [0, 0];
+        sums[mk][0] += v;
+        sums[mk][1] += c;
+      }
+    }
+
+    const rows = Object.entries(sums)
+      .map(([model, pair]) => ({ model, val: pair[0], calls: pair[1] }))
+      .sort((a, b) => b.val - a.val);
+
+    if (rows.length > 6) {
+      const head = rows.slice(0, 5);
+      const rest = rows.slice(5).reduce((acc, r) => {
+        acc.val += r.val;
+        acc.calls += r.calls;
+        return acc;
+      }, { model: '__other__', val: 0, calls: 0 });
+      head.push(rest);
+      return head;
+    }
+    return rows;
+  }
+
+  function exportTokenCsv(stats) {
+    const daysMap = (stats && stats.days) || {};
+    const dayModels = (stats && stats.dayModels) || {};
+    const dates = Object.keys(daysMap).sort().reverse();
+    const lines = ['date,total_tokens,net_tokens,uncached_input,cached_input,cache_hit_pct,output_tokens,thinking_tokens,calls,top_model'];
+    for (const d of dates) {
+      const a = daysMap[d] || [0, 0, 0, 0, 0, 0];
+      const totalIn = (a[1] || 0) + (a[2] || 0);
+      const hit = totalIn > 0 ? ((a[2] / totalIn) * 100).toFixed(1) + '%' : '0%';
+      let topModel = '';
+      if (dayModels[d]) {
+        let bestV = -1;
+        for (const [mk, mv] of Object.entries(dayModels[d])) {
+          const v = (mv && mv[0]) || 0;
+          if (v > bestV) {
+            bestV = v;
+            topModel = mk;
+          }
+        }
+      }
+      lines.push([d, a[0] || 0, (a[1] || 0) + (a[3] || 0), a[1] || 0, a[2] || 0, hit, a[3] || 0, a[4] || 0, a[5] || 0, topModel].join(','));
+    }
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `yanzhi-token-usage-${(stats && stats.today) || formatDateYmd(new Date())}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function ensureHeatTip() {
+    let tip = document.getElementById('yz-heat-tip');
+    if (!tip && document.body) {
+      tip = document.createElement('div');
+      tip.id = 'yz-heat-tip';
+      document.body.appendChild(tip);
+    }
+    return tip;
+  }
+
+  function hideHeatTip() {
+    const tip = document.getElementById('yz-heat-tip');
+    if (tip) tip.setAttribute('data-visible', 'false');
+  }
+
+  function formatDateYmd(dt) {
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+  }
+
+  function parseYmdLocal(ymd) {
+    const [y, m, d] = String(ymd || '').split('-').map(Number);
+    return new Date(y, (m || 1) - 1, d || 1);
+  }
+
+  function getMetricVal(arr, mode) {
+    if (!Array.isArray(arr)) return 0;
+    if (mode === 'net') return (arr[1] || 0) + (arr[3] || 0);
+    if (mode === 'output') return arr[3] || 0;
+    return arr[0] || 0;
+  }
+
+  function renderTokenDashboard() {
+    const backdrop = document.getElementById('yz-token-dashboard-backdrop');
+    if (!backdrop || backdrop.getAttribute('data-open') !== 'true') return;
+    let card = document.getElementById('yz-token-dashboard');
+    if (!card) {
+      card = document.createElement('div');
+      card.id = 'yz-token-dashboard';
+      backdrop.appendChild(card);
+    }
+    card.textContent = '';
+
+    const stats = window.__yz_token_stats || { today: formatDateYmd(new Date()), days: {}, dayModels: {} };
+    const daysMap = stats.days || {};
+    const todayStr = stats.today || formatDateYmd(new Date());
+    if (!dashSelectedDate) dashSelectedDate = todayStr;
+    const budget = getDailyBudget();
+
+    const header = document.createElement('div');
+    header.className = 'yz-db-hdr';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'yz-db-title-wrap';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'yz-db-title';
+    titleEl.textContent = '每日 Token 用量看板';
+    const subEl = document.createElement('span');
+    subEl.className = 'yz-db-sub';
+    const modeNow = root.getAttribute('data-yz-mode') === 'dark' ? '夜读松烟' : '晨光竹纸';
+    subEl.textContent = `· 配色随「${modeNow}」自适应`;
+    titleWrap.appendChild(titleEl);
+    titleWrap.appendChild(subEl);
+
+    const controls = document.createElement('div');
+    controls.className = 'yz-db-controls';
+    const seg = document.createElement('div');
+    seg.className = 'yz-db-seg';
+    const modes = [
+      ['total', '全部'],
+      ['net', '净消耗'],
+      ['output', '仅输出']
+    ];
+    for (const [mKey, mLabel] of modes) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = mLabel;
+      btn.setAttribute('data-active', dashMetricMode === mKey ? 'true' : 'false');
+      btn.addEventListener('click', () => {
+        dashMetricMode = mKey;
+        renderTokenDashboard();
+      });
+      seg.appendChild(btn);
+    }
+
+    const budgetBtn = document.createElement('button');
+    budgetBtn.type = 'button';
+    budgetBtn.className = 'yz-db-action-btn';
+    budgetBtn.textContent = budget > 0 ? `预算 ${fmtK(budget)}` : '设预算';
+    budgetBtn.title = '设置每日 Token 预算上限（按当前口径对比）';
+    budgetBtn.setAttribute('data-active', dashBudgetEditing || budget > 0 ? 'true' : 'false');
+    budgetBtn.addEventListener('click', () => {
+      dashBudgetEditing = !dashBudgetEditing;
+      renderTokenDashboard();
+    });
+
+    const csvBtn = document.createElement('button');
+    csvBtn.type = 'button';
+    csvBtn.className = 'yz-db-action-btn';
+    csvBtn.textContent = '导出 CSV';
+    csvBtn.title = '导出每日 Token 用量、缓存命中率与主力模型 CSV';
+    csvBtn.addEventListener('click', () => exportTokenCsv(stats));
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'yz-db-close';
+    closeBtn.title = '关闭看板 (Esc)';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', closeTokenDashboard);
+
+    controls.appendChild(seg);
+    controls.appendChild(budgetBtn);
+    controls.appendChild(csvBtn);
+    controls.appendChild(closeBtn);
+    header.appendChild(titleWrap);
+    header.appendChild(controls);
+    card.appendChild(header);
+
+    if (dashBudgetEditing) {
+      const bRow = document.createElement('div');
+      bRow.className = 'yz-db-budget-row';
+      const bLbl = document.createElement('span');
+      bLbl.textContent = '每日预算上限 (M Tokens，如 50 表示 50M)：';
+      const bInput = document.createElement('input');
+      bInput.type = 'number';
+      bInput.min = '0';
+      bInput.step = '1';
+      bInput.placeholder = '例如 50';
+      bInput.className = 'yz-db-budget-input';
+      if (budget > 0) bInput.value = String(Math.round((budget / 1e6) * 10) / 10);
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'yz-db-action-btn';
+      saveBtn.setAttribute('data-active', 'true');
+      saveBtn.textContent = '保存';
+      const commitBudget = () => {
+        const m = Number(bInput.value);
+        setDailyBudget(Number.isFinite(m) && m > 0 ? m * 1e6 : 0);
+        dashBudgetEditing = false;
+        renderTokenDashboard();
+      };
+      saveBtn.addEventListener('click', commitBudget);
+      bInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter') commitBudget();
+      });
+
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'yz-db-action-btn';
+      clearBtn.textContent = '清除';
+      clearBtn.addEventListener('click', () => {
+        setDailyBudget(0);
+        dashBudgetEditing = false;
+        renderTokenDashboard();
+      });
+
+      bRow.appendChild(bLbl);
+      bRow.appendChild(bInput);
+      bRow.appendChild(saveBtn);
+      bRow.appendChild(clearBtn);
+      card.appendChild(bRow);
+      setTimeout(() => bInput.focus(), 0);
+    }
+
+    const todayDt = parseYmdLocal(todayStr);
+    let sum7 = 0, uncached7 = 0, cached7 = 0;
+    let sum30 = 0, uncached30 = 0, cached30 = 0, max30 = 0, over30 = 0;
+    for (let i = 0; i < 30; i++) {
+      const dt = new Date(todayDt);
+      dt.setDate(dt.getDate() - i);
+      const a = daysMap[formatDateYmd(dt)];
+      const v = getMetricVal(a, dashMetricMode);
+      if (i < 7) {
+        sum7 += v;
+        if (a) { uncached7 += a[1] || 0; cached7 += a[2] || 0; }
+      }
+      sum30 += v;
+      if (a) { uncached30 += a[1] || 0; cached30 += a[2] || 0; }
+      if (v > max30) max30 = v;
+      if (budget > 0 && v > budget) over30++;
+    }
+
+    let sumAll = 0;
+    let uncachedAll = 0;
+    let cachedAll = 0;
+    let activeDays = 0;
+    let allCalls = 0;
+    for (const arr of Object.values(daysMap)) {
+      const v = getMetricVal(arr, dashMetricMode);
+      if (v > 0) activeDays++;
+      sumAll += v;
+      if (arr) {
+        uncachedAll += arr[1] || 0;
+        cachedAll += arr[2] || 0;
+        allCalls += arr[5] || 0;
+      }
+    }
+
+    let streak = 0;
+    for (let i = 0; i < 365; i++) {
+      const dt = new Date(todayDt);
+      dt.setDate(dt.getDate() - i);
+      const v = getMetricVal(daysMap[formatDateYmd(dt)], dashMetricMode);
+      if (v > 0) streak++;
+      else if (i > 0) break;
+    }
+
+    const todayArr = daysMap[todayStr] || [0, 0, 0, 0, 0, 0];
+    const todayVal = getMetricVal(todayArr, dashMetricMode);
+    const todayBudgetPct = budget > 0 ? Math.round((todayVal / budget) * 100) : 0;
+
+    const kpis = document.createElement('div');
+    kpis.className = 'yz-db-kpis';
+    const kpiData = [
+      [
+        '今日用量',
+        fmtK(todayVal),
+        budget > 0 ? `${todayArr[5] || 0} 次 · 预算 ${todayBudgetPct}%` : `${todayArr[5] || 0} 次 · 缓存 ${fmtHitPct(todayArr[1], todayArr[2])}`,
+        budget > 0 ? todayBudgetPct : null
+      ],
+      ['近 7 天累计', fmtK(sum7), `日均 ${fmtK(sum7 / 7)} · 命中 ${fmtHitPct(uncached7, cached7)}`, null],
+      [
+        '近 30 天累计',
+        fmtK(sum30),
+        budget > 0 ? `峰值 ${fmtK(max30)} · 超预算 ${over30} 天` : `峰值 ${fmtK(max30)} · 命中 ${fmtHitPct(uncached30, cached30)}`,
+        null
+      ],
+      ['全库累计', fmtK(sumAll), `${activeDays} 天 · 连续 ${streak} 天 · 命中 ${fmtHitPct(uncachedAll, cachedAll)}`, null]
+    ];
+    for (const [lbl, val, sub, barPct] of kpiData) {
+      const box = document.createElement('div');
+      box.className = 'yz-db-kpi';
+      const l = document.createElement('div');
+      l.className = 'yz-db-kpi-lbl';
+      l.textContent = lbl;
+      const v = document.createElement('div');
+      v.className = 'yz-db-kpi-val';
+      v.textContent = val;
+      const s = document.createElement('div');
+      s.className = 'yz-db-kpi-sub';
+      s.textContent = sub;
+      box.appendChild(l);
+      box.appendChild(v);
+      box.appendChild(s);
+      if (barPct !== null) {
+        const bar = document.createElement('div');
+        bar.className = 'yz-db-budget-bar';
+        const fill = document.createElement('div');
+        fill.className = 'yz-db-budget-fill';
+        fill.style.width = `${Math.min(100, barPct)}%`;
+        if (barPct >= 100) fill.setAttribute('data-tone', 'over');
+        else if (barPct >= 80) fill.setAttribute('data-tone', 'warn');
+        bar.appendChild(fill);
+        box.appendChild(bar);
+      }
+      kpis.appendChild(box);
+    }
+    card.appendChild(kpis);
+
+    const WEEKS = 26;
+    const dowMon0 = (todayDt.getDay() + 6) % 7;
+    const startDt = new Date(todayDt);
+    startDt.setDate(startDt.getDate() - dowMon0 - (WEEKS - 1) * 7);
+
+    const cells = [];
+    const activeVals = [];
+    for (let w = 0; w < WEEKS; w++) {
+      for (let d = 0; d < 7; d++) {
+        const dt = new Date(startDt);
+        dt.setDate(startDt.getDate() + w * 7 + d);
+        const ymd = formatDateYmd(dt);
+        const isFuture = dt.getTime() > todayDt.getTime();
+        const arr = !isFuture ? (daysMap[ymd] || null) : null;
+        const val = arr ? getMetricVal(arr, dashMetricMode) : 0;
+        if (!isFuture && val > 0) activeVals.push(val);
+        cells.push({ w, d, dt, ymd, isFuture, arr, val });
+      }
+    }
+
+    activeVals.sort((a, b) => a - b);
+    let q1 = 1, q2 = 2, q3 = 3;
+    if (activeVals.length >= 4) {
+      q1 = activeVals[Math.floor((activeVals.length - 1) * 0.25)];
+      q2 = activeVals[Math.floor((activeVals.length - 1) * 0.50)];
+      q3 = activeVals[Math.floor((activeVals.length - 1) * 0.78)];
+    } else if (activeVals.length > 0) {
+      const mx = activeVals[activeVals.length - 1];
+      q1 = mx * 0.25;
+      q2 = mx * 0.50;
+      q3 = mx * 0.75;
+    }
+    const levelOf = (v) => {
+      if (v <= 0) return 0;
+      if (v <= q1) return 1;
+      if (v <= q2) return 2;
+      if (v <= q3) return 3;
+      return 4;
+    };
+
+    const heatWrap = document.createElement('div');
+    heatWrap.className = 'yz-heat-wrap';
+
+    const monthsRow = document.createElement('div');
+    monthsRow.className = 'yz-heat-months';
+    monthsRow.style.gridTemplateColumns = `repeat(${WEEKS}, 13px)`;
+    let lastMonth = -1;
+    for (let w = 0; w < WEEKS; w++) {
+      const colDt = cells[w * 7].dt;
+      const mEl = document.createElement('span');
+      const mNum = colDt.getMonth() + 1;
+      if (mNum !== lastMonth) {
+        mEl.textContent = `${mNum}月`;
+        lastMonth = mNum;
+      }
+      monthsRow.appendChild(mEl);
+    }
+    heatWrap.appendChild(monthsRow);
+
+    const bodyRow = document.createElement('div');
+    bodyRow.className = 'yz-heat-body';
+
+    const dayAxis = document.createElement('div');
+    dayAxis.className = 'yz-heat-days';
+    const dayLabels = ['一', '', '三', '', '五', '', '日'];
+    for (const lbl of dayLabels) {
+      const s = document.createElement('span');
+      s.textContent = lbl;
+      dayAxis.appendChild(s);
+    }
+
+    const grid = document.createElement('div');
+    grid.className = 'yz-heat-grid';
+    const weekNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+    for (const c of cells) {
+      const cell = document.createElement('div');
+      cell.className = 'yz-heat-cell';
+      if (c.isFuture) {
+        cell.setAttribute('data-empty', 'true');
+      } else {
+        const lvl = levelOf(c.val);
+        cell.setAttribute('data-level', String(lvl));
+        cell.setAttribute('data-date', c.ymd);
+        if (c.ymd === dashSelectedDate) cell.setAttribute('data-selected', 'true');
+        if (budget > 0 && c.val > budget) cell.setAttribute('data-over-budget', 'true');
+
+        cell.addEventListener('mouseenter', () => {
+          const tip = ensureHeatTip();
+          if (!tip) return;
+          const a = c.arr || [0, 0, 0, 0, 0, 0];
+          const bPct = budget > 0 ? Math.round((c.val / budget) * 100) : 0;
+          tip.textContent = '';
+          const l1 = document.createElement('div');
+          l1.style.fontWeight = '600';
+          l1.textContent = `${c.ymd} (${weekNames[c.dt.getDay()]})${budget > 0 ? ` · 预算 ${bPct}%` : ''}`;
+          const l2 = document.createElement('div');
+          l2.textContent = `总计: ${fmtK(a[0])} · 净消耗: ${fmtK(a[1] + a[3])} · 输出: ${fmtK(a[3])}`;
+          const l3 = document.createElement('div');
+          l3.style.color = 'var(--yz-muted)';
+          l3.textContent = `缓存命中 ${fmtHitPct(a[1], a[2])} · ${a[5]} 次调用`;
+          tip.appendChild(l1);
+          tip.appendChild(l2);
+          tip.appendChild(l3);
+          const rect = cell.getBoundingClientRect();
+          tip.style.left = `${Math.min(window.innerWidth - 270, Math.max(10, rect.left - 80))}px`;
+          tip.style.top = `${Math.max(10, rect.top - 64)}px`;
+          tip.setAttribute('data-visible', 'true');
+        });
+        cell.addEventListener('mouseleave', hideHeatTip);
+        cell.addEventListener('click', () => {
+          dashSelectedDate = c.ymd;
+          hideHeatTip();
+          renderTokenDashboard();
+        });
+      }
+      grid.appendChild(cell);
+    }
+
+    bodyRow.appendChild(dayAxis);
+    bodyRow.appendChild(grid);
+    heatWrap.appendChild(bodyRow);
+
+    const heatFooter = document.createElement('div');
+    heatFooter.className = 'yz-heat-footer';
+    const rangeTxt = document.createElement('span');
+    rangeTxt.textContent = `近 ${WEEKS} 周（共 ${allCalls} 次调用）· 点击方块查看单日详情`;
+    const legend = document.createElement('div');
+    legend.className = 'yz-heat-legend';
+    const lessSpan = document.createElement('span');
+    lessSpan.textContent = '少';
+    legend.appendChild(lessSpan);
+    for (let lv = 0; lv <= 4; lv++) {
+      const b = document.createElement('span');
+      b.className = 'yz-heat-legend-box';
+      b.setAttribute('data-level', String(lv));
+      if (lv === 0) b.title = '0 Tokens';
+      else if (lv === 1) b.title = `≤ ${fmtK(q1)}`;
+      else if (lv === 2) b.title = `≤ ${fmtK(q2)}`;
+      else if (lv === 3) b.title = `≤ ${fmtK(q3)}`;
+      else b.title = `> ${fmtK(q3)}`;
+      legend.appendChild(b);
+    }
+    const moreSpan = document.createElement('span');
+    moreSpan.textContent = '多';
+    legend.appendChild(moreSpan);
+
+    heatFooter.appendChild(rangeTxt);
+    heatFooter.appendChild(legend);
+    heatWrap.appendChild(heatFooter);
+    card.appendChild(heatWrap);
+
+    const selArr = daysMap[dashSelectedDate] || [0, 0, 0, 0, 0, 0];
+    const selDt = parseYmdLocal(dashSelectedDate);
+    const totalIn = selArr[1] + selArr[2];
+    const hitPct = totalIn > 0 ? ((selArr[2] / totalIn) * 100).toFixed(1) + '%' : '—';
+    const selVal = getMetricVal(selArr, dashMetricMode);
+    const pctOfPeak = max30 > 0 ? Math.min(100, Math.round((selVal / max30) * 100)) : 0;
+
+    const detail = document.createElement('div');
+    detail.className = 'yz-day-detail';
+    const dHdr = document.createElement('div');
+    dHdr.className = 'yz-day-detail-hdr';
+    const dTitle = document.createElement('span');
+    dTitle.textContent = `${dashSelectedDate} (${weekNames[selDt.getDay()]}) 明细`;
+    const dPeak = document.createElement('span');
+    dPeak.style.color = 'var(--yz-accent)';
+    dPeak.style.fontSize = '11.5px';
+    dPeak.textContent = `${selArr[5]} 次调用 · 达近30天峰值 ${pctOfPeak}%`;
+    dHdr.appendChild(dTitle);
+    dHdr.appendChild(dPeak);
+    detail.appendChild(dHdr);
+
+    const dGrid = document.createElement('div');
+    dGrid.className = 'yz-day-detail-grid';
+    const dItems = [
+      ['全部 Token', fmtK(selArr[0])],
+      ['净消耗 (非缓存+输出)', fmtK(selArr[1] + selArr[3])],
+      ['缓存输入 (命中率)', `${fmtK(selArr[2])} · ${hitPct}`],
+      ['输出 (含思考)', `${fmtK(selArr[3])} (思考 ${fmtK(selArr[4])})`]
+    ];
+    for (const [lbl, val] of dItems) {
+      const box = document.createElement('div');
+      const l = document.createElement('div');
+      l.className = 'yz-day-stat-lbl';
+      l.textContent = lbl;
+      const v = document.createElement('div');
+      v.className = 'yz-day-stat-val';
+      v.textContent = val;
+      box.appendChild(l);
+      box.appendChild(v);
+      dGrid.appendChild(box);
+    }
+    detail.appendChild(dGrid);
+    card.appendChild(detail);
+
+    const modelSec = document.createElement('div');
+    modelSec.className = 'yz-model-section';
+    const mHdr = document.createElement('div');
+    mHdr.className = 'yz-model-hdr';
+    const mTitle = document.createElement('span');
+    mTitle.textContent = '模型用量拆分';
+    const mSeg = document.createElement('div');
+    mSeg.className = 'yz-db-seg';
+    const mRanges = [
+      ['day', `当日 (${dashSelectedDate.slice(5)})`],
+      ['7d', '近 7 天'],
+      ['30d', '近 30 天'],
+      ['all', '全库']
+    ];
+    for (const [rKey, rLabel] of mRanges) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = rLabel;
+      btn.setAttribute('data-active', dashModelRange === rKey ? 'true' : 'false');
+      btn.addEventListener('click', () => {
+        dashModelRange = rKey;
+        renderTokenDashboard();
+      });
+      mSeg.appendChild(btn);
+    }
+    mHdr.appendChild(mTitle);
+    mHdr.appendChild(mSeg);
+    modelSec.appendChild(mHdr);
+
+    const modelRows = aggregateModels(stats, dashSelectedDate, dashModelRange, dashMetricMode);
+    if (modelRows.length === 0) {
+      const emptyEl = document.createElement('div');
+      emptyEl.className = 'yz-model-empty';
+      emptyEl.textContent = '该时间段暂无模型调用记录';
+      modelSec.appendChild(emptyEl);
+    } else {
+      const mTotal = modelRows.reduce((s, r) => s + r.val, 0);
+      const mMax = modelRows[0].val || 1;
+      const mList = document.createElement('div');
+      mList.className = 'yz-model-list';
+      for (const r of modelRows) {
+        const row = document.createElement('div');
+        row.className = 'yz-model-row';
+        const nm = document.createElement('span');
+        nm.className = 'yz-model-name';
+        nm.textContent = fmtModelName(r.model);
+        nm.title = r.model;
+
+        const barWrap = document.createElement('div');
+        barWrap.className = 'yz-model-bar-wrap';
+        const fill = document.createElement('div');
+        fill.className = 'yz-model-bar-fill';
+        fill.style.width = `${Math.max(2, Math.round((r.val / mMax) * 100))}%`;
+        barWrap.appendChild(fill);
+
+        const share = mTotal > 0 ? Math.round((r.val / mTotal) * 100) : 0;
+        const valEl = document.createElement('span');
+        valEl.className = 'yz-model-val';
+        valEl.textContent = `${fmtK(r.val)} (${share}%) · ${r.calls}次`;
+
+        row.appendChild(nm);
+        row.appendChild(barWrap);
+        row.appendChild(valEl);
+        mList.appendChild(row);
+      }
+      modelSec.appendChild(mList);
+    }
+    card.appendChild(modelSec);
+  }
+
+  function closeTokenDashboard() {
+    hideHeatTip();
+    const backdrop = document.getElementById('yz-token-dashboard-backdrop');
+    if (backdrop) backdrop.setAttribute('data-open', 'false');
+  }
+
+  function openTokenDashboard() {
+    if (!document.body) return;
+    let backdrop = document.getElementById('yz-token-dashboard-backdrop');
+    if (!backdrop) {
+      backdrop = document.createElement('div');
+      backdrop.id = 'yz-token-dashboard-backdrop';
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) closeTokenDashboard();
+      });
+      document.body.appendChild(backdrop);
+    }
+    if (!window.__yz_dash_keydown) {
+      window.__yz_dash_keydown = (e) => {
+        if (e.key === 'Escape') closeTokenDashboard();
+      };
+      document.addEventListener('keydown', window.__yz_dash_keydown);
+    }
+    backdrop.setAttribute('data-open', 'true');
+    renderTokenDashboard();
+    if (typeof window.__yzMetricsQuery === 'function') {
+      try {
+        window.__yzMetricsQuery(JSON.stringify({ reqId: ++reqCounter, cascadeId: getActiveCascadeId(), wantDaily: true }));
+      } catch {}
+    }
+  }
+
+  window.__yz_open_dashboard = openTokenDashboard;
+  window.__yzOnDailyTokensResult = (payload) => {
+    try {
+      const stats = typeof payload === 'string' ? JSON.parse(payload) : payload;
+      if (!stats) return;
+      window.__yz_token_stats = stats;
+      renderTokenDashboard();
+    } catch {}
+  };
 
   let reqCounter = 0;
   window.__yzOnMetricsResult = (payload) => {
@@ -635,7 +1407,8 @@
     '.select-text.text-base', '.select-text.whitespace-pre-wrap',
     '[data-testid="conversation-row-sidebar"] a[href^="/c/"]',
     '[data-testid="conversation-row-sidebar"] span.truncate',
-    '#yz-metrics-pill', '#yz-metrics-tooltip', '#yz-study-toolbar'
+    '#yz-metrics-pill', '#yz-metrics-tooltip', '#yz-study-toolbar',
+    '#yz-token-dashboard-backdrop', '#yz-heat-tip'
   ].join(', ');
 
   function isExcluded(el) {
@@ -652,6 +1425,19 @@
       .replace(/\s*,\s*/g, ' ');
   }
 
+  function fmtDurZh(s) {
+    return String(s || '')
+      .replace(/(\d+)\s*days?\b/gi, '$1 天')
+      .replace(/(\d+)\s*hours?\b/gi, '$1 小时')
+      .replace(/(\d+)\s*minutes?\b/gi, '$1 分钟')
+      .replace(/(\d+)\s*seconds?\b/gi, '$1 秒')
+      .replace(/(\d+)d\b/g, '$1天')
+      .replace(/(\d+)h\b/g, '$1小时')
+      .replace(/(\d+)m\b/g, '$1分')
+      .replace(/(\d+)ms\b/g, '$1毫秒')
+      .replace(/(\d+)s\b/g, '$1秒');
+  }
+
   function lookupTranslation(raw, isAttr = false) {
     if (!raw || typeof raw !== 'string') return null;
     if (exactMap[raw]) return exactMap[raw];
@@ -662,6 +1448,64 @@
     if (normMap[collapsed]) return normMap[collapsed];
 
     let m;
+    if ((m = collapsed.match(/^Worked for\s+(.+)$/i))) {
+      return `已运行 ${fmtDurZh(m[1])}`;
+    }
+    if ((m = collapsed.match(/^Thought for\s+(.+)$/i))) {
+      return `已思考 ${fmtDurZh(m[1])}`;
+    }
+    if ((m = collapsed.match(/^(\d+)\s*([smhd])\s+ago$/i))) {
+      const unitMap = { s: '秒前', m: '分钟前', h: '小时前', d: '天前' };
+      return `${m[1]}${unitMap[m[2].toLowerCase()] || '前'}`;
+    }
+    if ((m = collapsed.match(/^Turn\s+(\d+)\s+of\s+(\d+)$/i))) {
+      return `第 ${m[1]} / ${m[2]} 轮`;
+    }
+    if ((m = collapsed.match(/^Turn\s+(\d+)$/i))) {
+      return `第 ${m[1]} 轮`;
+    }
+    if ((m = collapsed.match(/^Load older messages,\s*showing\s+(\d+)\s+of\s+(\d+)$/i))) {
+      return `加载更早消息（当前显示 ${m[1]} / 共 ${m[2]} 条）`;
+    }
+    if ((m = collapsed.match(/^Select model,\s*current:\s*(.+)$/i))) {
+      const rest = m[1].replace(/Applies to \/btw and messages sent after this turn/i, '仅对 /btw 与本轮之后发送的消息生效');
+      return `选择模型，当前：${rest}`;
+    }
+    if ((m = collapsed.match(/^Agent permissions preset:\s*([^,]+),\s*(.+)$/i))) {
+      const pName = exactMap[m[1].trim()] || m[1].trim();
+      const desc = m[2].trim().replace(/Permissions cannot be changed while the agent is running/i, '智能体运行期间不可更改权限');
+      return `智能体权限预设：${pName}（${desc}）`;
+    }
+    if ((m = collapsed.match(/^Conversation:\s*(.+)$/i))) {
+      return `对话：${m[1]}`;
+    }
+    if (/^Cancel\s*\(Ctrl\+D\)$/i.test(collapsed)) {
+      return '取消 (Ctrl+D)';
+    }
+    if ((m = collapsed.match(/^Select Sidebar Item\s+(\d+)$/i))) {
+      return `选择侧边栏第 ${m[1]} 项`;
+    }
+    if ((m = collapsed.match(/^(\d+)\s+more$/i))) {
+      return `还有 ${m[1]} 项`;
+    }
+    if ((m = collapsed.match(/^(\d+)\s+selected$/i))) {
+      return `已选 ${m[1]} 项`;
+    }
+    if ((m = collapsed.match(/^([\d,]+)\s+tokens$/i))) {
+      return `${m[1]} Tokens`;
+    }
+    if ((m = collapsed.match(/^(\d+)\s+files?\s+changed$/i))) {
+      return `${m[1]} 个文件已变更`;
+    }
+    if ((m = collapsed.match(/^(\d+)\s+comments?$/i))) {
+      return `${m[1]} 条评论`;
+    }
+    if ((m = collapsed.match(/^Plan,\s*(\d+)\s+of\s+(\d+)\s+steps?\s+done$/i))) {
+      return `计划进度：已完成 ${m[1]} / ${m[2]} 步`;
+    }
+    if ((m = collapsed.match(/^(.+?),\s*(\d+)\s+turns?$/i))) {
+      return `${m[1]}，共 ${m[2]} 轮`;
+    }
     if ((m = collapsed.match(/^Version\s+([\d.]+(?:-[\w.-]+)?)$/i))) {
       return `版本 ${m[1]}`;
     }
