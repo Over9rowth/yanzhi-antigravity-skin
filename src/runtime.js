@@ -106,6 +106,10 @@
       try { window.__yz_effort_observer.disconnect(); } catch {}
       window.__yz_effort_observer = null;
     }
+    if (window.__yz_panel_cleanup) {
+      try { window.__yz_panel_cleanup(); } catch {}
+      window.__yz_panel_cleanup = null;
+    }
   }
 
   if (!ENABLED) {
@@ -115,12 +119,18 @@
       if (el) el.remove();
     }
     try {
-      const cards = document.querySelectorAll('.yz-effort-slider-card');
-      for (let i = 0; i < cards.length; i++) cards[i].remove();
+      const wraps = document.querySelectorAll('.yz-effort-inline-wrap, .yz-effort-slider-card');
+      for (let i = 0; i < wraps.length; i++) wraps[i].remove();
       const enhanced = document.querySelectorAll('.yz-effort-enhanced');
       for (let i = 0; i < enhanced.length; i++) enhanced[i].classList.remove('yz-effort-enhanced');
+      const hiddenSub = document.querySelectorAll('.yz-effort-hidden-submenu');
+      for (let i = 0; i < hiddenSub.length; i++) hiddenSub[i].classList.remove('yz-effort-hidden-submenu');
+      const targetRows = document.querySelectorAll('.yz-effort-target-row');
+      for (let i = 0; i < targetRows.length; i++) targetRows[i].classList.remove('yz-effort-target-row');
       const xh = document.querySelectorAll('[data-yz-xhigh]');
       for (let i = 0; i < xh.length; i++) xh[i].removeAttribute('data-yz-xhigh');
+      const tiers = document.querySelectorAll('[data-yz-effort-tier]');
+      for (let i = 0; i < tiers.length; i++) tiers[i].removeAttribute('data-yz-effort-tier');
     } catch {}
     root.removeAttribute('data-yz-mode');
     root.removeAttribute('data-yz-font');
@@ -1400,96 +1410,73 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3.5 GPT 风格星云推理强度滑块 (.yz-effort-slider-card)
+  // 3.5 GPT 风格星云推理强度滑块（内嵌模型面板底部 + 全档位徽章着色）
   // --------------------------------------------------------------------------
-  function tierForEffortIndex(idx, count) {
+  const DEFAULT_EFFORT_OPTIONS = [
+    { key: 'low', label: 'Low', el: null },
+    { key: 'medium', label: 'Medium', el: null },
+    { key: 'high', label: 'High', el: null },
+    { key: 'xhigh', label: 'Extra High', el: null }
+  ];
+
+  function normalizeEffortKey(raw) {
+    const k = String(raw || '').trim().toLowerCase();
+    if (k === 'extra high' || k === 'extra_high' || k === 'xhigh') return 'xhigh';
+    if (k === 'low' || k === 'medium' || k === 'high') return k;
+    return k;
+  }
+
+  function effortTierFromKey(key) {
+    const k = normalizeEffortKey(key);
+    if (k === 'low') return 0;
+    if (k === 'medium') return 1;
+    if (k === 'high') return 2;
+    if (k === 'xhigh') return 3;
+    return null;
+  }
+
+  function tierForEffortIndex(idx, count, key) {
+    const byKey = effortTierFromKey(key);
+    if (byKey !== null) return byKey;
     if (count <= 1) return 3;
     if (count === 2) return idx === 0 ? 1 : 3;
     if (count === 3) return idx === 0 ? 0 : idx === 1 ? 1 : 3;
     return Math.min(3, Math.max(0, Math.round((idx / (count - 1)) * 3)));
   }
 
-  function descForEffort(key, tier) {
-    if (key === 'low' || tier === 0) return '极速响应 · 低额度消耗';
-    if (key === 'medium' || tier === 1) return '均衡速度 · 日常推荐';
-    if (key === 'high' || tier === 2) return '深度推理 · 复杂任务';
-    return '极限思考 · 高额度消耗';
-  }
-
-  const EFFORT_OPT_SELECTOR =
-    '[data-testid="model-selector-effort-option"], [data-testid="orchestrator-picker-effort"], [role="menuitemradio"] [data-effort]';
-
-  function enhanceEffortMenu(menu) {
-    if (!menu || menu.querySelector('.yz-effort-slider-card')) return;
-    const radios = Array.from(menu.querySelectorAll('[role="menuitemradio"]'));
-    if (radios.length < 2 || !radios.every((el) => !!el.querySelector('[data-effort]'))) return;
-
-    const options = radios.map((el) => {
-      const optSpan = el.querySelector('[data-effort]');
-      const label = (optSpan ? optSpan.textContent : el.textContent || '').trim();
-      const key = ((optSpan && optSpan.getAttribute('data-effort')) || label).toLowerCase();
-      return { el, label, key };
-    });
-
-    const openRows = Array.from(
-      document.querySelectorAll('[role="menuitem"][data-popup-open], [role="menuitem"][aria-expanded="true"]')
-    ).filter((el) => !menu.contains(el));
-    const openRow = openRows[openRows.length - 1] || null;
-
-    const modelName =
-      (openRow && openRow.querySelector('[data-model-base]')?.getAttribute('data-model-base')) ||
-      (openRow && openRow.querySelector('span.truncate.text-left')?.textContent?.trim()) ||
-      'Thinking Effort';
-
-    let activeIdx = radios.findIndex((el) => el.getAttribute('aria-checked') === 'true');
-    if (activeIdx < 0 && openRow) {
-      const hint = (openRow.querySelector('span.opacity-70')?.textContent || '').trim().toLowerCase();
-      if (hint) {
-        activeIdx = options.findIndex((o) => o.key === hint || o.label.toLowerCase() === hint);
-      }
-    }
-    if (activeIdx < 0) {
-      const medIdx = options.findIndex((o) => o.key === 'medium');
-      activeIdx = medIdx >= 0 ? medIdx : 0;
-    }
+  function createEffortSliderCard({ inline = false, initialOptions, initialIdx, initialModelName, onCommit }) {
+    let options = initialOptions && initialOptions.length ? initialOptions : DEFAULT_EFFORT_OPTIONS.slice();
+    let activeIdx = Math.min(Math.max(0, initialIdx || 0), options.length - 1);
+    let modelName = initialModelName || '';
 
     const card = document.createElement('div');
-    card.className = 'yz-effort-slider-card';
+    card.className = inline ? 'yz-effort-slider-card yz-effort-slider-inline' : 'yz-effort-slider-card';
     for (const evName of ['mousedown', 'pointerdown', 'click']) {
       card.addEventListener(evName, (e) => e.stopPropagation());
     }
 
-    const top = document.createElement('div');
-    top.className = 'yz-ef-top';
-
-    const badge = document.createElement('div');
-    badge.className = 'yz-ef-badge';
-    const badgeHead = document.createElement('div');
-    badgeHead.className = 'yz-ef-badge-head';
-    const levelEl = document.createElement('div');
-    levelEl.className = 'yz-ef-level';
-    const modelEl = document.createElement('div');
+    const head = document.createElement('div');
+    head.className = 'yz-ef-head';
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'yz-ef-title-wrap';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'yz-ef-title';
+    titleEl.textContent = '推理强度';
+    const modelEl = document.createElement('span');
     modelEl.className = 'yz-ef-model';
     modelEl.textContent = modelName;
-    badgeHead.appendChild(levelEl);
-    badgeHead.appendChild(modelEl);
-    const descEl = document.createElement('div');
-    descEl.className = 'yz-ef-desc';
-    badge.appendChild(badgeHead);
-    badge.appendChild(descEl);
+    titleWrap.appendChild(titleEl);
+    titleWrap.appendChild(modelEl);
 
-    top.appendChild(badge);
+    const levelEl = document.createElement('span');
+    levelEl.className = 'yz-ef-level';
+    head.appendChild(titleWrap);
+    head.appendChild(levelEl);
 
     const track = document.createElement('div');
     track.className = 'yz-ef-track';
     const dots = document.createElement('div');
     dots.className = 'yz-ef-dots';
-    for (let i = 0; i < options.length; i++) {
-      const dot = document.createElement('span');
-      dot.className = 'yz-ef-dot';
-      dots.appendChild(dot);
-    }
-
     const fill = document.createElement('div');
     fill.className = 'yz-ef-fill';
     const stars = document.createElement('div');
@@ -1503,33 +1490,45 @@
 
     const labelsRow = document.createElement('div');
     labelsRow.className = 'yz-ef-labels';
-    const stepBtns = options.map((opt, idx) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'yz-ef-step-btn';
-      b.textContent = opt.label.replace(/^Extra High$/i, 'XHigh');
-      b.title = opt.label;
-      b.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        activeIdx = idx;
-        updateVisual(idx, null);
-        options[idx].el.click();
+    let stepBtns = [];
+
+    function rebuildSteps() {
+      dots.innerHTML = '';
+      labelsRow.innerHTML = '';
+      for (let i = 0; i < options.length; i++) {
+        const dot = document.createElement('span');
+        dot.className = 'yz-ef-dot';
+        dots.appendChild(dot);
+      }
+      stepBtns = options.map((opt, idx) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'yz-ef-step-btn';
+        b.textContent = opt.label.replace(/^Extra High$/i, 'XHigh');
+        b.title = opt.label;
+        b.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          activeIdx = idx;
+          updateVisual(idx, null);
+          onCommit(options[idx], idx);
+        });
+        labelsRow.appendChild(b);
+        return b;
       });
-      labelsRow.appendChild(b);
-      return b;
-    });
+    }
 
     function updateVisual(idx, dragRatio = null) {
       const count = options.length;
-      const tier = tierForEffortIndex(idx, count);
-      const frac = dragRatio !== null ? Math.min(1, Math.max(0, dragRatio)) : (count > 1 ? idx / (count - 1) : 1);
+      const safeIdx = Math.min(Math.max(0, idx), count - 1);
+      const opt = options[safeIdx];
+      const tier = tierForEffortIndex(safeIdx, count, opt.key);
+      const frac = dragRatio !== null ? Math.min(1, Math.max(0, dragRatio)) : (count > 1 ? safeIdx / (count - 1) : 1);
       card.setAttribute('data-tier', String(tier));
-      levelEl.textContent = options[idx].label;
-      descEl.textContent = descForEffort(options[idx].key, tier);
-      fill.style.width = `calc(30px + (100% - 30px) * ${frac.toFixed(4)})`;
+      levelEl.textContent = opt.label;
+      fill.style.width = `calc(26px + (100% - 26px) * ${frac.toFixed(4)})`;
       for (let i = 0; i < stepBtns.length; i++) {
-        stepBtns[i].setAttribute('data-active', i === idx ? 'true' : 'false');
+        stepBtns[i].setAttribute('data-active', i === safeIdx ? 'true' : 'false');
       }
     }
 
@@ -1537,9 +1536,9 @@
     let dragIdx = activeIdx;
     function calcFromPointer(clientX) {
       const rect = track.getBoundingClientRect();
-      const usable = Math.max(1, rect.width - 30);
-      const frac = Math.min(1, Math.max(0, (clientX - rect.left - 15) / usable));
-      const idx = Math.round(frac * (options.length - 1));
+      const usable = Math.max(1, rect.width - 26);
+      const frac = Math.min(1, Math.max(0, (clientX - rect.left - 13) / usable));
+      const idx = Math.round(frac * Math.max(0, options.length - 1));
       return { frac, idx };
     }
 
@@ -1569,7 +1568,7 @@
       activeIdx = dragIdx;
       updateVisual(activeIdx, null);
       if (commit && options[activeIdx]) {
-        options[activeIdx].el.click();
+        onCommit(options[activeIdx], activeIdx);
       }
     };
 
@@ -1579,18 +1578,994 @@
     });
     track.addEventListener('pointercancel', () => endDrag(false));
 
+    rebuildSteps();
     updateVisual(activeIdx, null);
-    card.appendChild(top);
+    card.appendChild(head);
     card.appendChild(track);
     card.appendChild(labelsRow);
+
+    return {
+      el: card,
+      sync(newOptions, newActiveIdx, newModelName, isFixed = false) {
+        if (typeof newModelName === 'string') {
+          modelName = newModelName;
+          modelEl.textContent = modelName;
+        }
+        card.setAttribute('data-fixed', isFixed ? 'true' : 'false');
+        const nextOpts = newOptions && newOptions.length ? newOptions : options;
+        const changed =
+          nextOpts.length !== options.length ||
+          nextOpts.some((o, i) => o.key !== options[i].key || o.label !== options[i].label);
+        options = nextOpts;
+        if (changed) rebuildSteps();
+        activeIdx = Math.min(Math.max(0, newActiveIdx), options.length - 1);
+        if (!dragging) updateVisual(activeIdx, null);
+      }
+    };
+  }
+
+  const EFFORT_OPT_SELECTOR =
+    '[data-testid="model-selector-effort-option"], [data-testid="orchestrator-picker-effort"], [role="menuitemradio"] [data-effort]';
+  const EFFORT_MEM_KEY = 'ag_model_effort_mem_v1';
+
+  function effortLabelFromKey(key) {
+    const k = normalizeEffortKey(key);
+    if (k === 'low') return 'Low';
+    if (k === 'medium') return 'Medium';
+    if (k === 'high') return 'High';
+    if (k === 'xhigh') return 'Extra High';
+    return key ? String(key) : 'Medium';
+  }
+
+  function optionsFromEffortKeys(keys) {
+    if (!Array.isArray(keys) || !keys.length) return DEFAULT_EFFORT_OPTIONS.slice();
+    return keys.map((k) => {
+      const nk = normalizeEffortKey(k);
+      return { key: nk, label: effortLabelFromKey(nk), el: null };
+    });
+  }
+
+  function loadEffortMem() {
+    try {
+      const raw = window.localStorage && window.localStorage.getItem(EFFORT_MEM_KEY);
+      const obj = raw ? JSON.parse(raw) : null;
+      return obj && typeof obj === 'object' ? obj : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveEffortMemEntry(memKey, effortKey) {
+    if (!memKey || !effortKey) return;
+    try {
+      const mem = loadEffortMem();
+      mem[memKey] = normalizeEffortKey(effortKey);
+      window.localStorage && window.localStorage.setItem(EFFORT_MEM_KEY, JSON.stringify(mem));
+    } catch {}
+  }
+
+  function findGroupInIndex(indexMap, modelBase) {
+    if (!(indexMap instanceof Map) || !modelBase) return null;
+    const slug = modelBase.trim().toLowerCase().replace(/\s+/g, '-');
+    const direct = indexMap.get(slug);
+    if (direct instanceof Map && direct.size > 0) {
+      return { groupKey: slug, effMap: direct, keys: Array.from(direct.keys()) };
+    }
+    const baseLow = modelBase.trim().toLowerCase();
+    for (const [k, v] of indexMap.entries()) {
+      if (!(v instanceof Map) || v.size === 0) continue;
+      for (const m of v.values()) {
+        if (m && typeof m.label === 'string' && m.label.toLowerCase().startsWith(baseLow)) {
+          return { groupKey: k, effMap: v, keys: Array.from(v.keys()) };
+        }
+      }
+    }
+    return null;
+  }
+
+  function readPanelReactContext(panel) {
+    const res = { gXVal: null, pureSetSelectedModel: null, setIsOpen: null, rootStore: null };
+    if (!panel) return res;
+    try {
+      const fk = Object.keys(panel).find((k) => k.startsWith('__reactFiber'));
+      let cur = fk ? panel[fk] : null;
+      for (let i = 0; i < 40 && cur; i++) {
+        const mp = cur.memoizedProps;
+        if (!res.rootStore && mp && mp.context && typeof mp.context === 'object') {
+          const rs = 'rootStore' in mp.context ? mp.context.rootStore : mp.context;
+          if (rs && typeof rs.setOpen === 'function') res.rootStore = rs;
+        }
+        if (!res.gXVal && mp && mp.value && mp.value.effortIndex instanceof Map) {
+          res.gXVal = mp.value;
+        }
+        if (cur.type && cur.type.name === 'Ljd' && mp) {
+          if (typeof mp.setSelectedModel === 'function') res.pureSetSelectedModel = mp.setSelectedModel;
+          if (typeof mp.setIsOpen === 'function') res.setIsOpen = mp.setIsOpen;
+          break;
+        }
+        cur = cur.return;
+      }
+    } catch {}
+    return res;
+  }
+
+  function readYjdModelFromRow(row) {
+    if (!row) return null;
+    try {
+      const fk = Object.keys(row).find((k) => k.startsWith('__reactFiber'));
+      let cur = fk ? row[fk] : null;
+      for (let i = 0; i < 14 && cur; i++) {
+        if (cur.type && cur.type.name === 'yjd' && cur.memoizedProps && cur.memoizedProps.model) {
+          return cur.memoizedProps.model;
+        }
+        cur = cur.return;
+      }
+    } catch {}
+    return null;
+  }
+
+  function readD9bFromMenuOrRow(el) {
+    if (!el) return null;
+    try {
+      const fk = Object.keys(el).find((k) => k.startsWith('__reactFiber'));
+      let cur = fk ? el[fk] : null;
+      for (let i = 0; i < 18 && cur; i++) {
+        if (
+          cur.memoizedProps &&
+          Array.isArray(cur.memoizedProps.rows) &&
+          typeof cur.memoizedProps.onPick === 'function'
+        ) {
+          return cur.memoizedProps;
+        }
+        cur = cur.return;
+      }
+    } catch {}
+    return null;
+  }
+
+  function readOrchOnDesktopClick(orchRow) {
+    if (!orchRow) return null;
+    try {
+      const fk = Object.keys(orchRow).find((k) => k.startsWith('__reactFiber'));
+      let cur = fk ? orchRow[fk] : null;
+      for (let i = 0; i < 6 && cur; i++) {
+        if (cur.memoizedProps && typeof cur.memoizedProps.onDesktopClick === 'function') {
+          return cur.memoizedProps.onDesktopClick;
+        }
+        cur = cur.return;
+      }
+    } catch {}
+    return null;
+  }
+
+  function findOpenEffortRadios() {
+    const menus = document.querySelectorAll('[role="menu"]');
+    for (let i = menus.length - 1; i >= 0; i--) {
+      const m = menus[i];
+      if (m.querySelector('[data-testid="model-selector-panel"]')) continue;
+      if (m.querySelector('[data-testid="orchestrator-picker-row"]')) continue;
+      const radios = Array.from(m.querySelectorAll('[role="menuitemradio"]'));
+      if (radios.length >= 2 && radios.every((el) => !!el.querySelector('[data-effort]'))) {
+        return { menu: m, radios };
+      }
+    }
+    return null;
+  }
+
+  function extractMenuOptions(radios) {
+    return radios.map((el) => {
+      const optSpan = el.querySelector('[data-effort]');
+      const label = (optSpan ? optSpan.textContent : el.textContent || '').trim();
+      const key = normalizeEffortKey((optSpan && optSpan.getAttribute('data-effort')) || label);
+      return { el, label, key };
+    });
+  }
+
+  function pickMatchingRadio(radios, targetKey, targetIdx) {
+    const normTarget = normalizeEffortKey(targetKey);
+    for (let i = 0; i < radios.length; i++) {
+      const optSpan = radios[i].querySelector('[data-effort]');
+      const k = normalizeEffortKey((optSpan && optSpan.getAttribute('data-effort')) || radios[i].textContent);
+      if (k === normTarget) return radios[i];
+    }
+    return radios[Math.min(Math.max(0, targetIdx), radios.length - 1)] || null;
+  }
+
+  let lastPointerPos = { x: -1, y: -1 };
+  let keepOpenState = null;
+  let reopenTimer = null;
+
+  function clearKeepOpen() {
+    keepOpenState = null;
+    if (reopenTimer) {
+      clearTimeout(reopenTimer);
+      reopenTimer = null;
+    }
+  }
+
+  function isPanelOpen(panel) {
+    if (!panel || !panel.isConnected) return false;
+    const m = panel.closest('[role="menu"]');
+    if (!m) return true;
+    if (m.hasAttribute('data-closed')) return false;
+    if (m.hasAttribute('data-open')) return true;
+    try {
+      const cs = getComputedStyle(m);
+      return cs.opacity !== '0' && cs.pointerEvents !== 'none' && cs.display !== 'none';
+    } catch {
+      return true;
+    }
+  }
+
+  function findOpenModelPanel() {
+    const panels = document.querySelectorAll('[data-testid="model-selector-panel"]');
+    for (let i = 0; i < panels.length; i++) {
+      if (isPanelOpen(panels[i])) return panels[i];
+    }
+    return null;
+  }
+
+  function isPointInRect(x, y, rect, pad = 0) {
+    if (!rect || x < 0 || y < 0) return false;
+    return (
+      x >= rect.left - pad &&
+      x <= rect.right + pad &&
+      y >= rect.top - pad &&
+      y <= rect.bottom + pad
+    );
+  }
+
+  function isPointerInsideAnyOpenMenu(pos, mainMenu) {
+    if (!pos || pos.x < 0 || pos.y < 0) return false;
+    if (mainMenu && mainMenu.isConnected && !mainMenu.hasAttribute('data-closed') && isPointInRect(pos.x, pos.y, mainMenu.getBoundingClientRect(), 10)) {
+      return true;
+    }
+    const menus = document.querySelectorAll('[role="menu"]:not(.yz-effort-hidden-submenu):not([data-closed])');
+    for (let i = 0; i < menus.length; i++) {
+      const m = menus[i];
+      if (!m.isConnected) continue;
+      if (isPointInRect(pos.x, pos.y, m.getBoundingClientRect(), 10)) return true;
+    }
+    return false;
+  }
+
+  function closeModelMenu(panel) {
+    clearKeepOpen();
+    if (!isPanelOpen(panel)) return;
+    const ctx = readPanelReactContext(panel);
+    if (typeof ctx.setIsOpen === 'function') {
+      try {
+        ctx.setIsOpen(false);
+        return;
+      } catch {}
+    }
+    if (ctx.rootStore && typeof ctx.rootStore.setOpen === 'function') {
+      const fn = ctx.rootStore.__yz_orig_setOpen || ctx.rootStore.setOpen;
+      try {
+        fn.call(ctx.rootStore, false, {
+          reason: 'escape-key',
+          event: new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }),
+          isCanceled: false,
+          allowPropagation: () => {},
+          cancel: () => {}
+        });
+        if (!isPanelOpen(panel)) return;
+      } catch {}
+    }
+    try {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    } catch {}
+  }
+
+  function commitEffortFallback(row, targetOpt, targetIdx) {
+    if (!row) return;
+    const isRowExpanded = () =>
+      row.hasAttribute('data-popup-open') || row.getAttribute('aria-expanded') === 'true';
+    const existing = findOpenEffortRadios();
+    if (existing && isRowExpanded()) {
+      existing.menu.classList.add('yz-effort-hidden-submenu');
+      const radio = pickMatchingRadio(existing.radios, targetOpt.key, targetIdx);
+      if (radio) {
+        radio.click();
+        return;
+      }
+    }
+    try {
+      row.focus({ preventScroll: true });
+      row.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true }));
+    } catch {}
+    let clickedFallback = false;
+    const start = Date.now();
+    const poll = () => {
+      const found = findOpenEffortRadios();
+      if (found && (isRowExpanded() || clickedFallback)) {
+        found.menu.classList.add('yz-effort-hidden-submenu');
+        const radio = pickMatchingRadio(found.radios, targetOpt.key, targetIdx);
+        if (radio) {
+          radio.click();
+          return;
+        }
+      }
+      const elapsed = Date.now() - start;
+      if (!clickedFallback && elapsed >= 90 && !isRowExpanded()) {
+        clickedFallback = true;
+        try { row.click(); } catch {}
+      }
+      if (elapsed < 500) setTimeout(poll, 25);
+    };
+    setTimeout(poll, 25);
+  }
+
+  function readModelRowInfo(row) {
+    const modelBase =
+      row.querySelector('[data-model-base]')?.getAttribute('data-model-base') ||
+      row.getAttribute('data-model-base') ||
+      row.querySelector('span.truncate.text-left')?.textContent?.trim() ||
+      'Model';
+    const effortRaw = (row.querySelector('span.opacity-70')?.textContent || '').trim();
+    const effortKey = normalizeEffortKey(effortRaw);
+    const activeIdx = Math.max(
+      0,
+      DEFAULT_EFFORT_OPTIONS.findIndex((o) => o.key === effortKey)
+    );
+    return { modelBase, effortKey, activeIdx };
+  }
+
+  function syncRememberedRowBadges(container, indexMap, memPrefix) {
+    if (!container || !container.querySelectorAll) return;
+    const mem = loadEffortMem();
+    const rows = container.querySelectorAll('[role="menuitem"]');
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const baseEl = r.querySelector('[data-model-base]') || (r.hasAttribute('data-model-base') ? r : null);
+      if (!baseEl) continue;
+      const modelBase = baseEl.getAttribute('data-model-base');
+      if (!modelBase) continue;
+      const sp = r.querySelector('span.opacity-70');
+      if (!sp) continue;
+      const isSelected = !!r.querySelector('span.ml-auto svg');
+      const liveKey = normalizeEffortKey(sp.textContent);
+      const memKey = memPrefix + modelBase;
+      if (isSelected) {
+        if (liveKey && !mem[memKey]) saveEffortMemEntry(memKey, liveKey);
+      } else if (mem[memKey]) {
+        const grp = findGroupInIndex(indexMap, modelBase);
+        const savedKey = mem[memKey];
+        if (!grp || grp.effMap.has(savedKey)) {
+          const wanted = effortLabelFromKey(savedKey);
+          if (sp.textContent.trim() !== wanted) {
+            sp.textContent = wanted;
+          }
+        }
+      }
+      syncEffortBadges(sp);
+    }
+  }
+
+  function parseOrchPlannerText(raw) {
+    const s = String(raw || '').trim();
+    const m = s.match(/^(.*?)\s+(Low|Medium|High|Extra\s*High|XHigh)$/i);
+    if (!m) return { base: s, effortKey: 'medium' };
+    return { base: m[1].trim(), effortKey: normalizeEffortKey(m[2]) };
+  }
+
+  function enhanceOrchestratorMenu(orchMenu) {
+    if (!orchMenu || orchMenu.__yzOrchEnhanced) return;
+    const panel = findOpenModelPanel();
+    if (!panel) return;
+    orchMenu.__yzOrchEnhanced = true;
+
+    const refreshOrchBadges = () => {
+      const ctx = readPanelReactContext(panel);
+      syncRememberedRowBadges(orchMenu, ctx.gXVal && ctx.gXVal.orchestratorPlannerIndex, 'orch:');
+    };
+    refreshOrchBadges();
+
+    orchMenu.addEventListener(
+      'click',
+      (e) => {
+        const target = e.target && e.target.closest ? e.target : null;
+        if (!target) return;
+        const defBtn = target.closest('[data-testid="orchestrator-picker-default"]');
+        if (defBtn) {
+          e.preventDefault();
+          e.stopPropagation();
+          const ctx = readPanelReactContext(panel);
+          const d9b = readD9bFromMenuOrRow(defBtn);
+          if (d9b && d9b.defaultOption && typeof d9b.defaultOption.onPick === 'function') {
+            d9b.defaultOption.onPick();
+            if (typeof ctx.setIsOpen === 'function') ctx.setIsOpen(true);
+          }
+          if (typeof panel.__yzBindFixed === 'function') {
+            panel.__yzBindFixed('编排器 · Default', 'Auto');
+          }
+          requestAnimationFrame(refreshOrchBadges);
+          return;
+        }
+        const row = target.closest('[data-testid="orchestrator-picker-row"]');
+        if (!row) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const modelBase =
+          row.getAttribute('data-model-base') ||
+          row.querySelector('span.truncate')?.textContent?.trim() ||
+          '';
+        const ctx = readPanelReactContext(panel);
+        const d9b = readD9bFromMenuOrRow(row);
+        const plannerIdx = ctx.gXVal && ctx.gXVal.orchestratorPlannerIndex;
+        const grp = findGroupInIndex(plannerIdx, modelBase);
+        const mem = loadEffortMem();
+        const memKey = 'orch:' + modelBase;
+        const rowEffort = normalizeEffortKey(row.querySelector('span.opacity-70')?.textContent);
+        const chosenKey =
+          (mem[memKey] && grp && grp.effMap.has(mem[memKey]) && mem[memKey]) ||
+          (grp && grp.effMap.has(rowEffort) && rowEffort) ||
+          (grp && grp.keys[0]) ||
+          'medium';
+        if (grp && d9b && typeof d9b.onPick === 'function') {
+          const modelObj = grp.effMap.get(chosenKey);
+          if (modelObj) {
+            saveEffortMemEntry(memKey, chosenKey);
+            d9b.onPick(modelObj);
+            if (typeof ctx.setIsOpen === 'function') ctx.setIsOpen(true);
+          }
+        }
+        if (typeof panel.__yzBindOrch === 'function') {
+          panel.__yzBindOrch(modelBase, grp, chosenKey, d9b ? d9b.onPick : null, row);
+        }
+        requestAnimationFrame(() => {
+          refreshOrchBadges();
+          if (typeof panel.__yzRefreshBadges === 'function') panel.__yzRefreshBadges();
+        });
+      },
+      true
+    );
+  }
+
+  function enhanceModelSelectorPanel(panel) {
+    if (!panel || !isPanelOpen(panel)) return;
+    if (panel.__yzActiveOpen) return;
+    if (typeof panel.__yzOnReopen === 'function') {
+      panel.__yzActiveOpen = true;
+      panel.__yzOnReopen();
+      return;
+    }
+    if (panel.querySelector('.yz-effort-inline-wrap')) return;
+    panel.__yzActiveOpen = true;
+
+    const effortRows = Array.from(panel.querySelectorAll('[role="menuitem"]')).filter(
+      (el) => !!el.querySelector('[data-testid="model-selector-effort-group"]')
+    );
+    if (!effortRows.length) return;
+
+    let currentTarget = null;
+    // shape: { scope: 'main'|'orch'|'fixed', modelBase, displayLabel, row, grp, activeKey, onPick }
+
+    const markTargetRow = (activeRow, activeOrchRow = null) => {
+      for (let i = 0; i < effortRows.length; i++) {
+        effortRows[i].classList.toggle('yz-effort-target-row', effortRows[i] === activeRow);
+      }
+      const orchRows = document.querySelectorAll('[data-testid="orchestrator-picker-row"]');
+      for (let i = 0; i < orchRows.length; i++) {
+        orchRows[i].classList.toggle('yz-effort-target-row', orchRows[i] === activeOrchRow);
+      }
+    };
+
+    const resolveInitialTarget = () => {
+      const ctx = readPanelReactContext(panel);
+      const effIdx = ctx.gXVal && ctx.gXVal.effortIndex;
+      const plannerIdx = ctx.gXVal && ctx.gXVal.orchestratorPlannerIndex;
+      const mem = loadEffortMem();
+
+      const orchRow = panel.querySelector('[data-testid="model-selector-orchestrator"]');
+      if (orchRow && orchRow.querySelector('span.ml-auto svg')) {
+        const orchText = orchRow.querySelector('[data-testid="model-selector-orchestrator-model"]')?.textContent || '';
+        const parsed = parseOrchPlannerText(orchText);
+        const grp = findGroupInIndex(plannerIdx, parsed.base);
+        if (grp) {
+          const activeKey = grp.effMap.has(parsed.effortKey) ? parsed.effortKey : grp.keys[0];
+          saveEffortMemEntry('orch:' + parsed.base, activeKey);
+          return {
+            scope: 'orch',
+            modelBase: parsed.base,
+            displayLabel: '编排器 · ' + parsed.base,
+            row: orchRow,
+            grp,
+            activeKey,
+            onPick: null
+          };
+        }
+        return {
+          scope: 'fixed',
+          modelBase: orchText || 'Orchestrator',
+          displayLabel: '编排器 · ' + (orchText || 'Default'),
+          row: orchRow,
+          grp: null,
+          activeKey: 'medium',
+          fixedLabel: 'Auto'
+        };
+      }
+
+      const checkedRow = effortRows.find((r) => !!r.querySelector('span.ml-auto svg'));
+      if (checkedRow) {
+        const info = readModelRowInfo(checkedRow);
+        const grp = findGroupInIndex(effIdx, info.modelBase);
+        const keys = grp ? grp.keys : DEFAULT_EFFORT_OPTIONS.map((o) => o.key);
+        const activeKey = keys.includes(info.effortKey) ? info.effortKey : (mem['main:' + info.modelBase] || keys[0]);
+        saveEffortMemEntry('main:' + info.modelBase, activeKey);
+        return {
+          scope: 'main',
+          modelBase: info.modelBase,
+          displayLabel: info.modelBase,
+          row: checkedRow,
+          grp,
+          activeKey
+        };
+      }
+
+      const checkedFixed = Array.from(panel.querySelectorAll('[role="menuitem"][data-testid="model-selector-item"]')).find(
+        (r) => !!r.querySelector('span.ml-auto svg')
+      );
+      if (checkedFixed) {
+        const txt = checkedFixed.querySelector('span.truncate')?.textContent?.trim() || 'Model';
+        return {
+          scope: 'fixed',
+          modelBase: txt,
+          displayLabel: txt,
+          row: checkedFixed,
+          grp: null,
+          activeKey: 'medium',
+          fixedLabel: 'Fixed'
+        };
+      }
+
+      const fallbackRow = effortRows[0];
+      const info = readModelRowInfo(fallbackRow);
+      const grp = findGroupInIndex(effIdx, info.modelBase);
+      return {
+        scope: 'main',
+        modelBase: info.modelBase,
+        displayLabel: info.modelBase,
+        row: fallbackRow,
+        grp,
+        activeKey: info.effortKey || 'medium'
+      };
+    };
+
+    const syncSliderToTarget = (t, orchDomRow = null) => {
+      currentTarget = t;
+      markTargetRow(t.row, orchDomRow);
+      if (t.scope === 'fixed') {
+        slider.sync(
+          [{ key: t.activeKey || 'medium', label: t.fixedLabel || 'Fixed', el: null }],
+          0,
+          t.displayLabel,
+          true
+        );
+        return;
+      }
+      const opts = t.grp ? optionsFromEffortKeys(t.grp.keys) : DEFAULT_EFFORT_OPTIONS.slice();
+      const idx = Math.max(0, opts.findIndex((o) => o.key === t.activeKey));
+      slider.sync(opts, idx, t.displayLabel, false);
+    };
+
+    const refreshBadges = () => {
+      const ctx = readPanelReactContext(panel);
+      syncRememberedRowBadges(panel, ctx.gXVal && ctx.gXVal.effortIndex, 'main:');
+    };
+
+    currentTarget = resolveInitialTarget();
+    const initOpts =
+      currentTarget.scope === 'fixed'
+        ? [{ key: currentTarget.activeKey || 'medium', label: currentTarget.fixedLabel || 'Fixed', el: null }]
+        : currentTarget.grp
+          ? optionsFromEffortKeys(currentTarget.grp.keys)
+          : DEFAULT_EFFORT_OPTIONS.slice();
+    const initIdx = Math.max(0, initOpts.findIndex((o) => o.key === currentTarget.activeKey));
+
+    const slider = createEffortSliderCard({
+      inline: true,
+      initialOptions: initOpts,
+      initialIdx: initIdx,
+      initialModelName: currentTarget.displayLabel,
+      onCommit(opt, idx) {
+        if (!currentTarget || currentTarget.scope === 'fixed') return;
+        const ctx = readPanelReactContext(panel);
+        const chosenKey = opt.key;
+        currentTarget.activeKey = chosenKey;
+
+        if (currentTarget.scope === 'main') {
+          const grp = currentTarget.grp || findGroupInIndex(ctx.gXVal && ctx.gXVal.effortIndex, currentTarget.modelBase);
+          if (grp && typeof ctx.pureSetSelectedModel === 'function') {
+            const modelObj = grp.effMap.get(chosenKey) || grp.effMap.get(grp.keys[Math.min(idx, grp.keys.length - 1)]);
+            if (modelObj) {
+              saveEffortMemEntry('main:' + currentTarget.modelBase, chosenKey);
+              ctx.pureSetSelectedModel(modelObj);
+              requestAnimationFrame(() => {
+                refreshBadges();
+                syncEffortBadges(document.querySelector('[data-testid="model-selector-trigger"]'));
+              });
+              return;
+            }
+          }
+          // Non-React fixture fallback
+          saveEffortMemEntry('main:' + currentTarget.modelBase, chosenKey);
+          commitEffortFallback(currentTarget.row, opt, idx);
+          return;
+        }
+
+        if (currentTarget.scope === 'orch') {
+          const grp =
+            currentTarget.grp ||
+            findGroupInIndex(ctx.gXVal && ctx.gXVal.orchestratorPlannerIndex, currentTarget.modelBase);
+          let onPickFn = currentTarget.onPick;
+          if (!onPickFn) {
+            const orchMenuRow = Array.from(document.querySelectorAll('[data-testid="orchestrator-picker-row"]')).find(
+              (r) => (r.getAttribute('data-model-base') || '').toLowerCase() === currentTarget.modelBase.toLowerCase()
+            );
+            const d9b = orchMenuRow ? readD9bFromMenuOrRow(orchMenuRow) : null;
+            if (d9b) onPickFn = d9b.onPick;
+          }
+          if (grp && typeof onPickFn === 'function') {
+            const modelObj = grp.effMap.get(chosenKey) || grp.effMap.get(grp.keys[Math.min(idx, grp.keys.length - 1)]);
+            if (modelObj) {
+              saveEffortMemEntry('orch:' + currentTarget.modelBase, chosenKey);
+              onPickFn(modelObj);
+              if (typeof ctx.setIsOpen === 'function') ctx.setIsOpen(true);
+              requestAnimationFrame(() => {
+                refreshBadges();
+                const orchMenus = document.querySelectorAll('[data-testid="orchestrator-picker-row"]');
+                if (orchMenus.length) {
+                  syncRememberedRowBadges(
+                    orchMenus[0].closest('[role="menu"]'),
+                    ctx.gXVal && ctx.gXVal.orchestratorPlannerIndex,
+                    'orch:'
+                  );
+                }
+              });
+              return;
+            }
+          }
+          // If orchestrator submenu isn't open yet, open it silently via ArrowRight to get d9b.onPick
+          const orchRow = panel.querySelector('[data-testid="model-selector-orchestrator"]');
+          if (orchRow) {
+            try {
+              orchRow.focus({ preventScroll: true });
+              orchRow.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true }));
+            } catch {}
+            setTimeout(() => {
+              const r = Array.from(document.querySelectorAll('[data-testid="orchestrator-picker-row"]')).find(
+                (el) => (el.getAttribute('data-model-base') || '').toLowerCase() === currentTarget.modelBase.toLowerCase()
+              );
+              const d9b = r ? readD9bFromMenuOrRow(r) : null;
+              const g2 = grp || findGroupInIndex(ctx.gXVal && ctx.gXVal.orchestratorPlannerIndex, currentTarget.modelBase);
+              if (d9b && typeof d9b.onPick === 'function' && g2) {
+                currentTarget.onPick = d9b.onPick;
+                const modelObj = g2.effMap.get(chosenKey);
+                if (modelObj) {
+                  saveEffortMemEntry('orch:' + currentTarget.modelBase, chosenKey);
+                  d9b.onPick(modelObj);
+                  if (typeof ctx.setIsOpen === 'function') ctx.setIsOpen(true);
+                }
+              }
+            }, 60);
+          }
+        }
+      }
+    });
+
+    if (currentTarget.scope === 'fixed') {
+      slider.sync(initOpts, 0, currentTarget.displayLabel, true);
+    }
+
+    const wrap = document.createElement('div');
+    wrap.className = 'yz-effort-inline-wrap';
+    for (const evName of ['mousedown', 'pointerdown', 'click']) {
+      wrap.addEventListener(evName, (e) => e.stopPropagation());
+    }
+    wrap.appendChild(slider.el);
+
+    const viewUsage =
+      panel.querySelector('[data-testid="model-selector-view-usage"]') ||
+      panel.querySelector('[data-testid="model-selector-plan-footer"]');
+    if (viewUsage && viewUsage.parentElement) {
+      viewUsage.parentElement.insertBefore(wrap, viewUsage);
+    } else {
+      panel.appendChild(wrap);
+    }
+
+    markTargetRow(currentTarget.row);
+    refreshBadges();
+
+    // Capture-phase click handler: selecting any model NEVER closes the menu, never flickers,
+    // restores its remembered effort, and binds the bottom slider to the clicked model!
+    panel.addEventListener(
+      'click',
+      (e) => {
+        const target = e.target && e.target.closest ? e.target : null;
+        if (!target || target.closest('.yz-effort-inline-wrap')) return;
+        if (target.closest('[data-testid="model-selector-view-usage"], [data-testid="model-selector-plan-footer"]')) {
+          return;
+        }
+
+        const ctx = readPanelReactContext(panel);
+
+        // 1. Fixed-effort model row (e.g. GPT-OSS 120B)
+        const fixedRow = target.closest('[role="menuitem"][data-testid="model-selector-item"]');
+        if (fixedRow) {
+          if (typeof ctx.pureSetSelectedModel === 'function') {
+            const mObj = readYjdModelFromRow(fixedRow);
+            if (mObj) {
+              e.preventDefault();
+              e.stopPropagation();
+              ctx.pureSetSelectedModel(mObj);
+              const txt = fixedRow.querySelector('span.truncate')?.textContent?.trim() || mObj.label || 'Model';
+              syncSliderToTarget({
+                scope: 'fixed',
+                modelBase: txt,
+                displayLabel: txt,
+                row: fixedRow,
+                grp: null,
+                activeKey: 'medium',
+                fixedLabel: 'Fixed'
+              });
+              requestAnimationFrame(refreshBadges);
+            }
+          }
+          return;
+        }
+
+        // 2. Orchestrator row itself
+        const orchRow = target.closest('[role="menuitem"][data-testid="model-selector-orchestrator"]');
+        if (orchRow) {
+          const onDesk = readOrchOnDesktopClick(orchRow);
+          if (typeof onDesk === 'function') {
+            e.preventDefault();
+            e.stopPropagation();
+            onDesk();
+            if (typeof ctx.setIsOpen === 'function') ctx.setIsOpen(true);
+            const orchText = orchRow.querySelector('[data-testid="model-selector-orchestrator-model"]')?.textContent || '';
+            const parsed = parseOrchPlannerText(orchText);
+            const grp = findGroupInIndex(ctx.gXVal && ctx.gXVal.orchestratorPlannerIndex, parsed.base);
+            if (grp) {
+              syncSliderToTarget({
+                scope: 'orch',
+                modelBase: parsed.base,
+                displayLabel: '编排器 · ' + parsed.base,
+                row: orchRow,
+                grp,
+                activeKey: grp.effMap.has(parsed.effortKey) ? parsed.effortKey : grp.keys[0],
+                onPick: null
+              });
+            } else {
+              syncSliderToTarget({
+                scope: 'fixed',
+                modelBase: orchText || 'Orchestrator',
+                displayLabel: '编排器 · ' + (orchText || 'Default'),
+                row: orchRow,
+                grp: null,
+                activeKey: 'medium',
+                fixedLabel: 'Auto'
+              });
+            }
+            requestAnimationFrame(refreshBadges);
+          }
+          return;
+        }
+
+        // 3. Effort-capable main model row
+        const row = target.closest('[role="menuitem"]');
+        if (!row || !row.querySelector('[data-testid="model-selector-effort-group"]')) return;
+
+        const info = readModelRowInfo(row);
+        const grp = findGroupInIndex(ctx.gXVal && ctx.gXVal.effortIndex, info.modelBase);
+        const mem = loadEffortMem();
+        const memKey = 'main:' + info.modelBase;
+        const chosenKey =
+          (mem[memKey] && (!grp || grp.effMap.has(mem[memKey])) && mem[memKey]) ||
+          (grp && grp.effMap.has(info.effortKey) && info.effortKey) ||
+          (grp && grp.keys[0]) ||
+          info.effortKey ||
+          'medium';
+
+        if (grp && typeof ctx.pureSetSelectedModel === 'function') {
+          e.preventDefault();
+          e.stopPropagation();
+          const modelObj = grp.effMap.get(chosenKey);
+          if (modelObj) {
+            saveEffortMemEntry(memKey, chosenKey);
+            ctx.pureSetSelectedModel(modelObj);
+          }
+          syncSliderToTarget({
+            scope: 'main',
+            modelBase: info.modelBase,
+            displayLabel: info.modelBase,
+            row,
+            grp,
+            activeKey: chosenKey
+          });
+          requestAnimationFrame(() => {
+            refreshBadges();
+            syncEffortBadges(document.querySelector('[data-testid="model-selector-trigger"]'));
+          });
+        } else {
+          // Non-React fixture fallback
+          syncSliderToTarget({
+            scope: 'main',
+            modelBase: info.modelBase,
+            displayLabel: info.modelBase,
+            row,
+            grp: null,
+            activeKey: chosenKey
+          });
+        }
+      },
+      true
+    );
+
+    panel.__yzRefreshBadges = refreshBadges;
+    panel.__yzBindOrch = (modelBase, grp, activeKey, onPick, orchDomRow) => {
+      const orchRow = panel.querySelector('[data-testid="model-selector-orchestrator"]');
+      syncSliderToTarget(
+        {
+          scope: 'orch',
+          modelBase,
+          displayLabel: '编排器 · ' + modelBase,
+          row: orchRow,
+          grp,
+          activeKey,
+          onPick
+        },
+        orchDomRow
+      );
+    };
+    panel.__yzBindFixed = (displayLabel, fixedLabel) => {
+      const orchRow = panel.querySelector('[data-testid="model-selector-orchestrator"]');
+      syncSliderToTarget({
+        scope: 'fixed',
+        modelBase: displayLabel,
+        displayLabel,
+        row: orchRow,
+        grp: null,
+        activeKey: 'medium',
+        fixedLabel
+      });
+    };
+
+    if (window.__yz_panel_cleanup) {
+      try { window.__yz_panel_cleanup(); } catch {}
+    }
+
+    const menuBox = panel.closest('[role="menu"]') || panel;
+    let hasEnteredMenu =
+      lastPointerPos.x >= 0 && isPointInRect(lastPointerPos.x, lastPointerPos.y, menuBox.getBoundingClientRect(), 6);
+    let leaveTimer = null;
+
+    const onMove = (e) => {
+      lastPointerPos = { x: e.clientX, y: e.clientY };
+      if (!isPanelOpen(panel)) {
+        cleanupPanelListeners();
+        return;
+      }
+      const insideAny = isPointerInsideAnyOpenMenu(lastPointerPos, menuBox);
+      if (insideAny) {
+        hasEnteredMenu = true;
+        if (leaveTimer) {
+          clearTimeout(leaveTimer);
+          leaveTimer = null;
+        }
+        return;
+      }
+      if (!hasEnteredMenu) return;
+      if (slider.el.getAttribute('data-dragging') === 'true') return;
+      if (!leaveTimer) {
+        leaveTimer = setTimeout(() => {
+          leaveTimer = null;
+          if (!isPanelOpen(panel)) return;
+          if (slider.el.getAttribute('data-dragging') === 'true') return;
+          if (!isPointerInsideAnyOpenMenu(lastPointerPos, menuBox)) {
+            closeModelMenu(panel);
+          }
+        }, 150);
+      }
+    };
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') clearKeepOpen();
+    };
+
+    const onDocPointerDown = (e) => {
+      const t = e.target;
+      if (!t || !t.closest) return;
+      if (!t.closest('[role="menu"]') && !t.closest('[data-testid="model-selector-trigger"]')) {
+        clearKeepOpen();
+      }
+    };
+
+    const cleanupPanelListeners = () => {
+      if (leaveTimer) {
+        clearTimeout(leaveTimer);
+        leaveTimer = null;
+      }
+      document.removeEventListener('pointermove', onMove, true);
+      document.removeEventListener('mousemove', onMove, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('pointerdown', onDocPointerDown, true);
+      if (window.__yz_panel_cleanup === cleanupPanelListeners) {
+        window.__yz_panel_cleanup = null;
+      }
+    };
+
+    const attachPanelListeners = () => {
+      cleanupPanelListeners();
+      hasEnteredMenu =
+        lastPointerPos.x >= 0 && isPointInRect(lastPointerPos.x, lastPointerPos.y, menuBox.getBoundingClientRect(), 6);
+      document.addEventListener('pointermove', onMove, true);
+      document.addEventListener('mousemove', onMove, true);
+      document.addEventListener('keydown', onKeyDown, true);
+      document.addEventListener('pointerdown', onDocPointerDown, true);
+      window.__yz_panel_cleanup = cleanupPanelListeners;
+    };
+
+    panel.__yzOnReopen = () => {
+      syncSliderToTarget(resolveInitialTarget());
+      refreshBadges();
+      attachPanelListeners();
+    };
+
+    attachPanelListeners();
+  }
+
+  function enhanceEffortMenu(menu) {
+    if (!menu) return;
+    const radios = Array.from(menu.querySelectorAll('[role="menuitemradio"]'));
+    if (radios.length < 2 || !radios.every((el) => !!el.querySelector('[data-effort]'))) return;
+
+    const panel = findOpenModelPanel();
+    const isModelOrOrchSubmenu =
+      !!panel &&
+      radios.some((r) => !!r.querySelector('[data-testid="model-selector-effort-option"], [data-testid="orchestrator-picker-effort"]'));
+
+    if (isModelOrOrchSubmenu) {
+      // Hide floating effort submenu for both main models and Orchestrator models;
+      // never switch the bottom slider on hover.
+      menu.classList.add('yz-effort-hidden-submenu');
+      return;
+    }
+
+    if (menu.querySelector('.yz-effort-slider-card')) return;
+    const options = extractMenuOptions(radios);
+    const openRows = Array.from(
+      document.querySelectorAll('[role="menuitem"][data-popup-open], [role="menuitem"][aria-expanded="true"]')
+    ).filter((el) => !menu.contains(el));
+    const openRow = openRows[openRows.length - 1] || null;
+    let activeIdx = radios.findIndex((el) => el.getAttribute('aria-checked') === 'true');
+    if (activeIdx < 0) {
+      const medIdx = options.findIndex((o) => o.key === 'medium');
+      activeIdx = medIdx >= 0 ? medIdx : 0;
+    }
+    const modelName =
+      (openRow && openRow.querySelector('[data-model-base]')?.getAttribute('data-model-base')) ||
+      (openRow && openRow.querySelector('span.truncate.text-left')?.textContent?.trim()) ||
+      'Thinking Effort';
+
+    const slider = createEffortSliderCard({
+      inline: false,
+      initialOptions: options,
+      initialIdx: activeIdx,
+      initialModelName: modelName,
+      onCommit(_opt, idx) {
+        if (options[idx] && options[idx].el) options[idx].el.click();
+      }
+    });
     menu.classList.add('yz-effort-enhanced');
-    menu.appendChild(card);
+    menu.appendChild(slider.el);
   }
 
   const EFFORT_BADGE_SCOPE =
     '[data-testid="model-selector-trigger"], [role="menuitem"], button[aria-haspopup="menu"], [data-testid="orchestrator-picker"]';
 
-  function syncXHighBadge(rootEl) {
+  function syncEffortBadges(rootEl) {
     if (!rootEl || rootEl.nodeType !== 1) return;
     const list =
       rootEl.matches && rootEl.matches('span.opacity-70') && rootEl.closest && rootEl.closest(EFFORT_BADGE_SCOPE)
@@ -1602,11 +2577,26 @@
           : [];
     for (let i = 0; i < list.length; i++) {
       const sp = list[i];
-      const txt = (sp.textContent || '').trim().toLowerCase();
-      if (txt === 'extra high' || txt === 'xhigh') {
-        if (sp.getAttribute('data-yz-xhigh') !== 'true') sp.setAttribute('data-yz-xhigh', 'true');
-      } else if (sp.hasAttribute('data-yz-xhigh')) {
-        sp.removeAttribute('data-yz-xhigh');
+      const tier = effortTierFromKey(sp.textContent);
+      const menuItem = sp.closest('[role="menuitem"]');
+      const validScope =
+        !menuItem ||
+        !!menuItem.querySelector('[data-testid="model-selector-effort-group"]') ||
+        menuItem.getAttribute('data-testid') === 'orchestrator-picker-row' ||
+        !!sp.closest('[data-testid="orchestrator-picker"]');
+      if (tier !== null && validScope) {
+        const tierStr = String(tier);
+        if (sp.getAttribute('data-yz-effort-tier') !== tierStr) {
+          sp.setAttribute('data-yz-effort-tier', tierStr);
+        }
+        if (tier === 3) {
+          if (sp.getAttribute('data-yz-xhigh') !== 'true') sp.setAttribute('data-yz-xhigh', 'true');
+        } else if (sp.hasAttribute('data-yz-xhigh')) {
+          sp.removeAttribute('data-yz-xhigh');
+        }
+      } else {
+        if (sp.hasAttribute('data-yz-effort-tier')) sp.removeAttribute('data-yz-effort-tier');
+        if (sp.hasAttribute('data-yz-xhigh')) sp.removeAttribute('data-yz-xhigh');
       }
     }
   }
@@ -1617,7 +2607,23 @@
     }
     const scanNode = (rootEl) => {
       if (!rootEl || rootEl.nodeType !== 1) return;
-      syncXHighBadge(rootEl);
+      syncEffortBadges(rootEl);
+      if (rootEl.matches && rootEl.matches('[data-testid="model-selector-panel"]')) {
+        enhanceModelSelectorPanel(rootEl);
+      } else if (rootEl.querySelectorAll) {
+        const panels = rootEl.querySelectorAll('[data-testid="model-selector-panel"]');
+        for (let p = 0; p < panels.length; p++) enhanceModelSelectorPanel(panels[p]);
+      }
+      if (rootEl.matches && rootEl.matches('[data-testid="orchestrator-picker-row"]')) {
+        const om = rootEl.closest('[role="menu"]');
+        if (om) enhanceOrchestratorMenu(om);
+      } else if (rootEl.querySelectorAll) {
+        const orchRows = rootEl.querySelectorAll('[data-testid="orchestrator-picker-row"]');
+        if (orchRows.length) {
+          const om = orchRows[0].closest('[role="menu"]');
+          if (om) enhanceOrchestratorMenu(om);
+        }
+      }
       if (rootEl.matches && rootEl.matches(EFFORT_OPT_SELECTOR)) {
         const m = rootEl.closest('[role="menu"]');
         if (m) enhanceEffortMenu(m);
@@ -1638,13 +2644,24 @@
     window.__yz_effort_observer = new MutationObserver((muts) => {
       for (let i = 0; i < muts.length; i++) {
         const m = muts[i];
+        if (m.type === 'attributes') {
+          const p =
+            m.target && m.target.querySelector
+              ? m.target.querySelector('[data-testid="model-selector-panel"]')
+              : null;
+          if (p) {
+            if (isPanelOpen(p)) enhanceModelSelectorPanel(p);
+            else p.__yzActiveOpen = false;
+          }
+          continue;
+        }
         if (m.type === 'characterData') {
           const p = m.target && m.target.parentElement;
-          if (p) syncXHighBadge(p);
+          if (p) syncEffortBadges(p);
           continue;
         }
         if (m.target && m.target.nodeType === 1) {
-          syncXHighBadge(m.target);
+          syncEffortBadges(m.target);
         }
         const added = m.addedNodes;
         for (let j = 0; j < added.length; j++) {
@@ -1652,7 +2669,13 @@
         }
       }
     });
-    window.__yz_effort_observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    window.__yz_effort_observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ['data-open', 'data-closed']
+    });
   }
 
   // --------------------------------------------------------------------------

@@ -4,6 +4,19 @@
 
 ---
 
+## 📸 效果预览
+
+### ☀️ 晨光竹纸（浅色主题）
+![YanZhi 晨光竹纸浅色主题](docs/screenshots/yanzhi-light.png)
+
+### 🌙 夜读松烟（深色主题）
+![YanZhi 夜读松烟深色主题](docs/screenshots/yanzhi-dark.png)
+
+### 🌌 内嵌星云推理强度滑块 & 档位同步配色
+![YanZhi 内嵌星云推理强度滑块](docs/screenshots/yanzhi-effort-slider.png)
+
+---
+
 ## ✨ 核心特性
 
 1. **昼夜双护眼调色板（低眩光、柔边界）**
