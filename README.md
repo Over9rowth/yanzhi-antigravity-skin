@@ -65,8 +65,11 @@ node cli.mjs verify
 | 命令 | 说明 |
 | :--- | :--- |
 | `node cli.mjs install` | 安装至 `~/.gemini/yanzhi-skin`，自动开启调试端口与登录自启，并启动守护进程 |
+| `node cli.mjs update` | 立即从 GitHub 拉取 `manifest.json` 校验 SHA-256 并热更新（支持 `--check` 仅检查、`--force` 强制同步） |
+| `node cli.mjs autoupdate on\|off` | 开启或关闭后台自动静默热更新（默认每 6 小时检查一次，零 GitHub API 限流，自动保留本地偏好） |
 | `node cli.mjs verify` | 立即向已打开的 Antigravity 窗口注入并输出实时验收状态 |
-| `node cli.mjs doctor` | 检查 Node 版本、`node:sqlite`、守护进程状态与 CDP 端口连通性 |
+| `node cli.mjs doctor` | 检查版本号、更新状态、Node 版本、`node:sqlite`、守护进程状态与 CDP 端口连通性 |
+| `node cli.mjs release [patch\|minor\|major]` | 维护者发版辅助：递增版本号并重新计算全部核心文件的 SHA-256 写入 `manifest.json` |
 | `node cli.mjs uninstall` | 停用注入并无损还原窗口原貌，同时清理开机自启项 |
 
 ---
@@ -75,10 +78,12 @@ node cli.mjs verify
 
 ```text
 yanzhi-antigravity-skin/
-├── cli.mjs          # 一键安装、验证、自检与卸载 CLI
-├── config.json      # 开关配置（enabled / mode / font / fontSize / features）
+├── cli.mjs          # 一键安装、热更新、验证、自检、发版与卸载 CLI
+├── config.json      # 开关配置（enabled / mode / font / fontSize / autoUpdate / features）
+├── manifest.json    # 发布版本号与全部核心文件 SHA-256 校验清单
 ├── src/
-│   ├── daemon.mjs   # 独立 CDP 守护进程、node:sqlite 指标解析与热重载
+│   ├── daemon.mjs   # 独立 CDP 守护进程、后台定时静默热更新、node:sqlite 指标解析与热重载
+│   ├── updater.mjs  # 零依赖 manifest 拉取、双源回退与 SHA-256 完整性校验引擎
 │   ├── runtime.js   # 浏览器端注入引擎（主题、快捷条、指标胶囊、WeakMap 汉化）
 │   ├── theme.css    # 晨光竹纸 & 夜读松烟双模护眼样式表
 │   └── i18n.json    # 原创中文界面与常见 Skill 说明词典

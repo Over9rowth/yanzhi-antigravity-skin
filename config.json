@@ -4,6 +4,8 @@
   "font": "sans",
   "fontSize": "15.5px",
   "contextWarnTokens": 220000,
+  "autoUpdate": true,
+  "autoUpdateIntervalHours": 6,
   "features": {
     "theme": true,
     "metrics": true,

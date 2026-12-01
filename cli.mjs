@@ -4,10 +4,13 @@
  * MIT License · Copyright (c) 2026 Over9rowth
  *
  * Commands:
- *   node cli.mjs install    安装独立版皮肤与守护进程（自动停用旧版 theme-patch 冲突）
- *   node cli.mjs verify     注入并验证当前 Antigravity 窗口实机状态
- *   node cli.mjs doctor     检查 Node、SQLite、字体与 CDP 端口健康状态
- *   node cli.mjs uninstall  停止守护服务并无损还原窗口外观
+ *   node cli.mjs install       安装独立版皮肤与守护进程（自动停用旧版 theme-patch 冲突）
+ *   node cli.mjs update        检查并从 GitHub 校验 SHA-256 热更新（支持 --check / --force）
+ *   node cli.mjs autoupdate    开启或关闭后台自动静默热更新（on | off）
+ *   node cli.mjs verify        注入并验证当前 Antigravity 窗口实机状态
+ *   node cli.mjs doctor        检查 Node、SQLite、版本号、更新状态与 CDP 端口健康状态
+ *   node cli.mjs release       作者发版辅助：递增版本号并重新生成 manifest.json 哈希清单
+ *   node cli.mjs uninstall     停止守护服务并无损还原窗口外观
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,12 +18,21 @@ import os from 'node:os';
 import http from 'node:http';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import {
+  checkAndApplyUpdate,
+  generateManifest,
+  readLocalManifest,
+  readUpdateState,
+  readJsonSafe,
+  mergeConfigPreservingUser
+} from './src/updater.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const HOME = os.homedir();
 const INSTALL_DIR = path.join(HOME, '.gemini', 'yanzhi-skin');
 const CMD = (process.argv[2] || 'doctor').toLowerCase();
+const ARG1 = (process.argv[3] || '').toLowerCase();
 
 function checkNodeVersion() {
   const [maj, min] = process.versions.node.split('.').map(Number);
@@ -378,9 +390,23 @@ async function cmdInstall() {
     fs.mkdirSync(INSTALL_DIR, { recursive: true });
     copyDirRecursive(path.join(__dirname, 'src'), path.join(INSTALL_DIR, 'src'));
     fs.copyFileSync(path.join(__dirname, 'cli.mjs'), path.join(INSTALL_DIR, 'cli.mjs'));
+    const srcManifest = path.join(__dirname, 'manifest.json');
+    if (fs.existsSync(srcManifest)) {
+      fs.copyFileSync(srcManifest, path.join(INSTALL_DIR, 'manifest.json'));
+    }
     const dstCfg = path.join(INSTALL_DIR, 'config.json');
+    const srcCfgPath = path.join(__dirname, 'config.json');
     if (!fs.existsSync(dstCfg)) {
-      fs.copyFileSync(path.join(__dirname, 'config.json'), dstCfg);
+      fs.copyFileSync(srcCfgPath, dstCfg);
+    } else {
+      try {
+        const merged = mergeConfigPreservingUser(
+          readJsonSafe(srcCfgPath, {}),
+          readJsonSafe(dstCfg, {})
+        );
+        merged.enabled = true;
+        fs.writeFileSync(dstCfg, JSON.stringify(merged, null, 2) + '\n', 'utf8');
+      } catch {}
     }
   }
 
@@ -435,8 +461,15 @@ async function cmdDoctor() {
     daemonPid = parseInt(fs.readFileSync(pidFile, 'utf8').trim(), 10);
     try { process.kill(daemonPid, 0); daemonAlive = true; } catch { daemonAlive = false; }
   }
+  const localManifest = readLocalManifest(INSTALL_DIR) || readLocalManifest(__dirname);
+  const cfg = readJsonSafe(path.join(INSTALL_DIR, 'config.json'), {});
+  const updateState = readUpdateState(INSTALL_DIR);
   console.log(JSON.stringify({
     ok: true,
+    version: localManifest?.version || 'unknown',
+    autoUpdate: cfg.autoUpdate !== false,
+    autoUpdateIntervalHours: cfg.autoUpdateIntervalHours ?? 6,
+    updateState,
     node: nodeInfo,
     installDir: INSTALL_DIR,
     installed: fs.existsSync(path.join(INSTALL_DIR, 'src', 'daemon.mjs')),
@@ -479,12 +512,81 @@ async function cmdUninstall() {
   console.log(JSON.stringify({ ok: true, uninstalled: true }, null, 2));
 }
 
+async function cmdUpdate() {
+  checkNodeVersion();
+  const checkOnly = process.argv.includes('--check');
+  const force = process.argv.includes('--force');
+  const targetDir = fs.existsSync(path.join(INSTALL_DIR, 'src', 'daemon.mjs')) ? INSTALL_DIR : __dirname;
+  const res = await checkAndApplyUpdate(targetDir, { checkOnly, force });
+  if (res.ok && res.updated) {
+    const daemonPath = path.join(targetDir, 'src', 'daemon.mjs');
+    if (res.daemonRestartRequired && targetDir === INSTALL_DIR) {
+      writeAutostartAndLaunch(daemonPath);
+    } else if (fs.existsSync(daemonPath)) {
+      spawnSync(process.execPath, ['--no-warnings', daemonPath, '--once'], { stdio: 'ignore', timeout: 5000 });
+    }
+  }
+  console.log(JSON.stringify(res, null, 2));
+  if (!res.ok) process.exit(1);
+}
+
+async function cmdAutoUpdateToggle(val) {
+  if (!['on', 'off'].includes(val)) {
+    console.error('[Error] 用法: node cli.mjs autoupdate on | off');
+    process.exit(1);
+  }
+  const enabled = val === 'on';
+  for (const cfgFile of [path.join(INSTALL_DIR, 'config.json'), path.join(__dirname, 'config.json')]) {
+    if (fs.existsSync(cfgFile)) {
+      try {
+        const cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+        cfg.autoUpdate = enabled;
+        fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+      } catch {}
+    }
+  }
+  console.log(JSON.stringify({ ok: true, autoUpdate: enabled }, null, 2));
+}
+
+async function cmdRestartDaemon() {
+  await new Promise((r) => setTimeout(r, 350));
+  const daemonPath = path.join(INSTALL_DIR, 'src', 'daemon.mjs');
+  if (fs.existsSync(daemonPath)) {
+    writeAutostartAndLaunch(daemonPath);
+  }
+}
+
+async function cmdRelease() {
+  const args = process.argv.slice(3);
+  let spec = 'patch';
+  let notes = '';
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--notes' && args[i + 1]) {
+      notes = args[++i];
+    } else if (!args[i].startsWith('--')) {
+      spec = args[i];
+    }
+  }
+  const manifest = generateManifest(__dirname, { version: spec, notes });
+  console.log(JSON.stringify({
+    ok: true,
+    manifestPath: path.join(__dirname, 'manifest.json'),
+    version: manifest.version,
+    files: Object.keys(manifest.files),
+    nextStep: `git add -A && git commit -m "chore: release v${manifest.version}" && git push`
+  }, null, 2));
+}
+
 if (CMD === 'install') await cmdInstall();
 else if (CMD === 'ensure') await cmdEnsure();
+else if (CMD === 'update') await cmdUpdate();
+else if (CMD === 'autoupdate') await cmdAutoUpdateToggle(ARG1);
+else if (CMD === 'restart-daemon') await cmdRestartDaemon();
+else if (CMD === 'release') await cmdRelease();
 else if (CMD === 'verify') await cmdVerify();
 else if (CMD === 'doctor') await cmdDoctor();
 else if (CMD === 'uninstall') await cmdUninstall();
 else {
-  console.log('Usage: node cli.mjs <install|verify|doctor|uninstall>');
+  console.log('Usage: node cli.mjs <install|update|autoupdate|verify|doctor|release|uninstall>');
   process.exit(1);
 }

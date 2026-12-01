@@ -8,7 +8,9 @@ import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { shouldRunScheduledCheck, checkAndApplyUpdate } from './updater.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -664,3 +666,46 @@ await syncOnce(true);
 setInterval(() => {
   syncOnce(false).catch(() => {});
 }, 2000);
+
+// ----------------------------------------------------------------------------
+// 5. 后台静默自动热更新（按 config.autoUpdate 与冷却周期校验 manifest SHA-256）
+// ----------------------------------------------------------------------------
+let updateInFlight = false;
+async function maybeAutoUpdate() {
+  if (updateInFlight) return;
+  const cfg = readJsonSafe(CONFIG_PATH, { enabled: true });
+  if (!shouldRunScheduledCheck(ROOT_DIR, cfg)) return;
+  updateInFlight = true;
+  try {
+    const res = await checkAndApplyUpdate(ROOT_DIR, { checkOnly: false, force: false });
+    if (res && res.updated) {
+      if (res.daemonRestartRequired) {
+        removePid();
+        const cliPath = path.join(ROOT_DIR, 'cli.mjs');
+        if (fs.existsSync(cliPath)) {
+          const child = spawn(process.execPath, ['--no-warnings', cliPath, 'restart-daemon'], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true
+          });
+          child.unref();
+        }
+        process.exit(0);
+      } else {
+        await syncOnce(true).catch(() => {});
+      }
+    }
+  } catch {
+    // 离线或网络异常时静默保留当前版本
+  } finally {
+    updateInFlight = false;
+  }
+}
+
+setTimeout(() => {
+  maybeAutoUpdate().catch(() => {});
+}, 30 * 1000);
+
+setInterval(() => {
+  maybeAutoUpdate().catch(() => {});
+}, 30 * 60 * 1000);

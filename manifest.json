@@ -1,0 +1,39 @@
+{
+  "schemaVersion": 1,
+  "name": "yanzhi-antigravity-skin",
+  "version": "1.2.0",
+  "releasedAt": "2026-12-01T09:14:28.231Z",
+  "repo": "Over9rowth/yanzhi-antigravity-skin",
+  "branch": "main",
+  "notes": "新增 manifest SHA-256 静默自动热更新与一键发版命令",
+  "files": {
+    "cli.mjs": {
+      "sha256": "59f842573a917904116247a691d59d7900693b897e0b78f0b27d7a354ff508d1",
+      "bytes": 22491
+    },
+    "config.json": {
+      "sha256": "568e0f153c1ff2eb701aaa2602d641f63b63fa4d59fea666d47f27cafcbea48c",
+      "bytes": 266
+    },
+    "src/daemon.mjs": {
+      "sha256": "a269fa43fa6806a00c7866be1b68a1d2e3c546d20aab533fa860a3fe9966b661",
+      "bytes": 22544
+    },
+    "src/updater.mjs": {
+      "sha256": "3bdc7f16073162e4fef203248becf133adf5f54aea86b4a488de47ecceaebda0",
+      "bytes": 11857
+    },
+    "src/runtime.js": {
+      "sha256": "aeff27ee2a717a9d39686fdb62517ff99a3c1ee7e740d412ee8765af31ea619a",
+      "bytes": 112235
+    },
+    "src/theme.css": {
+      "sha256": "4b2f0feaf23b83852b1e0ef2d9add8e622ae1e664c9eb3d2d11435d12e087525",
+      "bytes": 45410
+    },
+    "src/i18n.json": {
+      "sha256": "c92917d53538d358b36fd8a274005baef81375073c2dd438739983ee695d3542",
+      "bytes": 95838
+    }
+  }
+}
