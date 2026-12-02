@@ -269,25 +269,25 @@ export async function checkAndApplyUpdate(installDir, {
     };
   }
 
-  const entries = Object.entries(remoteManifest.files);
-  const toDownload = [];
-  for (const [rel, meta] of entries) {
-    if (!ALLOWED_SET.has(rel)) {
-      throw new Error(`拒绝未知文件路径: ${rel}`);
-    }
-    if (!meta || typeof meta.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(meta.sha256)) {
-      throw new Error(`文件哈希格式无效: ${rel}`);
-    }
-    const localAbs = path.join(installDir, ...rel.split('/'));
-    const localHash = sha256File(localAbs);
-    if (force || localHash !== meta.sha256.toLowerCase()) {
-      toDownload.push({ rel, meta });
-    }
-  }
-
   const stageDir = path.join(installDir, `.update-tmp-${Date.now()}`);
   const staged = [];
   try {
+    const entries = Object.entries(remoteManifest.files);
+    const toDownload = [];
+    for (const [rel, meta] of entries) {
+      if (!ALLOWED_SET.has(rel)) {
+        throw new Error(`拒绝未知文件路径: ${rel}`);
+      }
+      if (!meta || typeof meta.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(meta.sha256)) {
+        throw new Error(`文件哈希格式无效: ${rel}`);
+      }
+      const localAbs = path.join(installDir, ...rel.split('/'));
+      const localHash = sha256File(localAbs);
+      if (force || localHash !== meta.sha256.toLowerCase()) {
+        toDownload.push({ rel, meta });
+      }
+    }
+
     fs.mkdirSync(stageDir, { recursive: true });
     for (const { rel, meta } of toDownload) {
       const rawBuf = await fetchFileFromSources(rel, source, sources, Math.max(timeoutMs, 15000));

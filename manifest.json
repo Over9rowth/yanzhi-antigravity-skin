@@ -1,27 +1,27 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.0",
-  "releasedAt": "2026-12-01T09:14:28.231Z",
+  "version": "1.2.1",
+  "releasedAt": "2026-12-02T10:00:33.927Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "新增 manifest SHA-256 静默自动热更新与一键发版命令",
+  "notes": "修复更新后皮肤消失：守护进程重启增加存活校验与直启回退、补齐跨皮肤安全停用且保留 9222 快捷方式参数、update 自动恢复启用状态与钩子、同步动态版本号",
   "files": {
     "cli.mjs": {
-      "sha256": "59f842573a917904116247a691d59d7900693b897e0b78f0b27d7a354ff508d1",
-      "bytes": 22491
+      "sha256": "ab2130da828b63ee176d681bd8e949494d4ce5fcc614b8aaf6553ffdef1897a4",
+      "bytes": 25013
     },
     "config.json": {
       "sha256": "568e0f153c1ff2eb701aaa2602d641f63b63fa4d59fea666d47f27cafcbea48c",
       "bytes": 266
     },
     "src/daemon.mjs": {
-      "sha256": "a269fa43fa6806a00c7866be1b68a1d2e3c546d20aab533fa860a3fe9966b661",
-      "bytes": 22544
+      "sha256": "4fc49a8fa06167170fefb3f9db55749495e727e244febea74980574ced50eefb",
+      "bytes": 22708
     },
     "src/updater.mjs": {
-      "sha256": "3bdc7f16073162e4fef203248becf133adf5f54aea86b4a488de47ecceaebda0",
-      "bytes": 11857
+      "sha256": "9a3e8ea558ad13ba683d87abddd7d1cf7d8544b44983445d2e0ee18cf598306e",
+      "bytes": 11887
     },
     "src/runtime.js": {
       "sha256": "aeff27ee2a717a9d39686fdb62517ff99a3c1ee7e740d412ee8765af31ea619a",
