@@ -453,6 +453,8 @@ button[data-testid="send-button"],
   display: flex;
   align-items: center;
   justify-content: space-between;
+  width: 100%;
+  box-sizing: border-box;
   gap: 4px;
   padding: 5px 6px;
   margin: 4px 0 6px;

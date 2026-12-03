@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.1",
-  "releasedAt": "2026-12-02T10:00:33.927Z",
+  "version": "1.2.2",
+  "releasedAt": "2026-12-03T07:35:05.329Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "修复更新后皮肤消失：守护进程重启增加存活校验与直启回退、补齐跨皮肤安全停用且保留 9222 快捷方式参数、update 自动恢复启用状态与钩子、同步动态版本号",
+  "notes": "适配 Antigravity 2.37 侧栏底栏横向容器结构（修复左下角快捷条与设置按钮并排挤压）、热更新自动重建工具条防旧事件残留",
   "files": {
     "cli.mjs": {
       "sha256": "ab2130da828b63ee176d681bd8e949494d4ce5fcc614b8aaf6553ffdef1897a4",
@@ -24,12 +24,12 @@
       "bytes": 11887
     },
     "src/runtime.js": {
-      "sha256": "aeff27ee2a717a9d39686fdb62517ff99a3c1ee7e740d412ee8765af31ea619a",
-      "bytes": 112235
+      "sha256": "6318e79510cf70a331a90b44683824f112c9b6b5fcd7e4bd705cb6ef203f66aa",
+      "bytes": 112929
     },
     "src/theme.css": {
-      "sha256": "4b2f0feaf23b83852b1e0ef2d9add8e622ae1e664c9eb3d2d11435d12e087525",
-      "bytes": 45410
+      "sha256": "78413d0b1bdab6cb24ce818a55d13e6e246de823b842af2b10e573515e55a3d4",
+      "bytes": 45451
     },
     "src/i18n.json": {
       "sha256": "c92917d53538d358b36fd8a274005baef81375073c2dd438739983ee695d3542",

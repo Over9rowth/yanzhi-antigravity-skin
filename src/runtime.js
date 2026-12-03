@@ -224,6 +224,23 @@
     return btn;
   }
 
+  function resolveToolbarHost(settingsBtn) {
+    let anchor = settingsBtn;
+    let host = settingsBtn && settingsBtn.parentElement;
+    for (let depth = 0; depth < 3 && host && host.parentElement; depth++) {
+      try {
+        const cs = getComputedStyle(host);
+        if ((cs.display === 'flex' || cs.display === 'inline-flex') && cs.flexDirection.startsWith('row')) {
+          anchor = host;
+          host = host.parentElement;
+          continue;
+        }
+      } catch {}
+      break;
+    }
+    return { host, anchor };
+  }
+
   function ensureToolbar() {
     if (FEATURES.toolbar === false) {
       const old = document.getElementById('yz-study-toolbar');
@@ -231,14 +248,19 @@
       return;
     }
     const settingsBtn = document.querySelector('[data-testid="settings-button"]');
-    const host = settingsBtn && settingsBtn.parentElement;
-    if (!host) return;
+    const { host, anchor } = resolveToolbarHost(settingsBtn);
+    if (!host || !anchor) return;
 
     let bar = document.getElementById('yz-study-toolbar');
-    if (!bar || !bar.querySelector('[data-yz-action="dashboard"]')) {
+    if (
+      !bar ||
+      bar.getAttribute('data-yz-ver') !== VERSION ||
+      !bar.querySelector('[data-yz-action="dashboard"]')
+    ) {
       if (bar) bar.remove();
       bar = document.createElement('div');
       bar.id = 'yz-study-toolbar';
+      bar.setAttribute('data-yz-ver', VERSION);
 
       const gMode = document.createElement('div');
       gMode.className = 'yz-btn-group';
@@ -270,9 +292,9 @@
       bar.appendChild(gMode);
       bar.appendChild(gFont);
       bar.appendChild(gDash);
-      host.insertBefore(bar, settingsBtn);
-    } else if (bar.parentElement !== host) {
-      host.insertBefore(bar, settingsBtn);
+      host.insertBefore(bar, anchor);
+    } else if (bar.parentElement !== host || bar.nextElementSibling !== anchor) {
+      host.insertBefore(bar, anchor);
     }
     applyVisualPrefs();
   }
