@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.2",
-  "releasedAt": "2026-12-03T07:35:05.329Z",
+  "version": "1.2.3",
+  "releasedAt": "2026-12-03T09:48:14.760Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "适配 Antigravity 2.37 侧栏底栏横向容器结构（修复左下角快捷条与设置按钮并排挤压）、热更新自动重建工具条防旧事件残留",
+  "notes": "自研汉化引擎全面升级：隔离 Antigravity 2.37 Markdown/用户消息/代码/公式/面包屑防误译（同时放行 Toast/NUX 通知）、新增 DOM 祖先去重 + queueMicrotask 零闪烁批处理 + WeakSet 缓存、大小写回退与 React 拆分文本规则 + 55 条 v2.37 新词、原生汉化补丁自动退让共存、修复 body 主题类守护观察器启动顺序并补齐零依赖回归测试",
   "files": {
     "cli.mjs": {
       "sha256": "ab2130da828b63ee176d681bd8e949494d4ce5fcc614b8aaf6553ffdef1897a4",
@@ -24,16 +24,16 @@
       "bytes": 11887
     },
     "src/runtime.js": {
-      "sha256": "6318e79510cf70a331a90b44683824f112c9b6b5fcd7e4bd705cb6ef203f66aa",
-      "bytes": 112929
+      "sha256": "6c850bec2c4c4ce4410d6d66257484a29ba5bb904d4b09945231efb02fbbce81",
+      "bytes": 119687
     },
     "src/theme.css": {
       "sha256": "78413d0b1bdab6cb24ce818a55d13e6e246de823b842af2b10e573515e55a3d4",
       "bytes": 45451
     },
     "src/i18n.json": {
-      "sha256": "c92917d53538d358b36fd8a274005baef81375073c2dd438739983ee695d3542",
-      "bytes": 95838
+      "sha256": "5ff475783aa69d4e8b4de7a03086ff4f10c88c6924ef6cc2f9d3f8615c3c1d4d",
+      "bytes": 97819
     }
   }
 }

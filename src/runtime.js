@@ -23,8 +23,10 @@
     window.__yz_orig_map = new WeakMap();
   }
   const origMap = window.__yz_orig_map;
+  let settledNodes = new WeakSet();
 
   function restoreTranslations(container) {
+    settledNodes = new WeakSet();
     if (!container) return;
     try {
       const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
@@ -106,6 +108,10 @@
       try { window.__yz_effort_observer.disconnect(); } catch {}
       window.__yz_effort_observer = null;
     }
+    if (window.__yz_body_class_observer) {
+      try { window.__yz_body_class_observer.disconnect(); } catch {}
+      window.__yz_body_class_observer = null;
+    }
     if (window.__yz_panel_cleanup) {
       try { window.__yz_panel_cleanup(); } catch {}
       window.__yz_panel_cleanup = null;
@@ -135,10 +141,27 @@
     root.removeAttribute('data-yz-mode');
     root.removeAttribute('data-yz-font');
     root.style.removeProperty('--yz-chat-font-size');
+    if (document.body && window.__yz_orig_body_dark !== undefined) {
+      const wasDark = Boolean(window.__yz_orig_body_dark);
+      document.body.classList.toggle('dark', wasDark);
+      document.body.classList.toggle('theme-dark', wasDark);
+      document.body.classList.toggle('theme-light', !wasDark);
+      root.style.colorScheme = wasDark ? 'dark' : 'light';
+    }
     restoreTranslations(document.body);
-    syncTitleBarOverlay(document.body && document.body.classList.contains('theme-dark') ? 'dark' : 'light', false);
+    const nativeDark = Boolean(
+      window.__yz_orig_body_dark !== undefined
+        ? window.__yz_orig_body_dark
+        : document.body && document.body.classList.contains('theme-dark')
+    );
+    syncTitleBarOverlay(nativeDark ? 'dark' : 'light', false);
     window.__yz_version = VERSION + '-disabled';
     return;
+  }
+
+  if (document.body && window.__yz_orig_body_dark === undefined) {
+    window.__yz_orig_body_dark =
+      document.body.classList.contains('dark') || document.body.classList.contains('theme-dark');
   }
 
   // --------------------------------------------------------------------------
@@ -172,19 +195,45 @@
     try { localStorage.setItem(key, val); } catch {}
   }
 
-  function applyVisualPrefs() {
+  function resolveEffectiveMode() {
     const defaultMode =
       CFG.mode === 'dark' || CFG.mode === 'light'
         ? CFG.mode
-        : document.body && document.body.classList.contains('theme-dark')
+        : window.__yz_orig_body_dark
           ? 'dark'
           : 'light';
     const mode = getSaved(MODE_KEY, defaultMode);
+    return mode === 'dark' ? 'dark' : 'light';
+  }
+
+  let syncingBodyClass = false;
+  function syncBodyThemeClasses(mode) {
+    const body = document.body;
+    if (!body) return;
+    const isDark = mode === 'dark';
+    const wantAdd = isDark ? ['dark', 'theme-dark'] : ['theme-light'];
+    const wantRemove = isDark ? ['theme-light'] : ['dark', 'theme-dark'];
+    let dirty = false;
+    for (const c of wantAdd) if (!body.classList.contains(c)) dirty = true;
+    for (const c of wantRemove) if (body.classList.contains(c)) dirty = true;
+    if (!dirty) return;
+    syncingBodyClass = true;
+    try {
+      for (const c of wantRemove) body.classList.remove(c);
+      for (const c of wantAdd) body.classList.add(c);
+    } finally {
+      syncingBodyClass = false;
+    }
+  }
+
+  function applyVisualPrefs() {
+    const activeMode = resolveEffectiveMode();
     const font = getSaved(FONT_KEY, CFG.font === 'serif' ? 'serif' : 'sans');
 
-    const activeMode = mode === 'dark' ? 'dark' : 'light';
     root.setAttribute('data-yz-mode', activeMode);
     root.setAttribute('data-yz-font', font === 'serif' ? 'serif' : 'sans');
+    root.style.colorScheme = activeMode;
+    syncBodyThemeClasses(activeMode);
     syncTitleBarOverlay(activeMode, true);
     if (window.__yz_tbo_timeout) {
       try { clearTimeout(window.__yz_tbo_timeout); } catch {}
@@ -205,6 +254,18 @@
         b.setAttribute('data-active', active ? 'true' : 'false');
       }
     }
+  }
+
+  function setupBodyThemeObserver() {
+    if (!document.body) return;
+    if (window.__yz_body_class_observer) {
+      try { window.__yz_body_class_observer.disconnect(); } catch {}
+    }
+    window.__yz_body_class_observer = new MutationObserver(() => {
+      if (syncingBodyClass) return;
+      syncBodyThemeClasses(resolveEffectiveMode());
+    });
+    window.__yz_body_class_observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
 
   function makeToolbarBtn(action, value, label, title) {
@@ -2701,32 +2762,53 @@
   }
 
   // --------------------------------------------------------------------------
-  // 4. 独立原创汉化引擎（WeakMap 可逆还原 + 严密隔离正文/代码/公式）
+  // 4. 独立原创汉化引擎（WeakMap 可逆还原 + 严密隔离正文/代码/公式 + 零闪烁调度）
   // --------------------------------------------------------------------------
   const exactMap = Object.create(null);
   const normMap = Object.create(null);
+  const lowerMap = new Map();
   const rawSource = DICT_RAW.exact && typeof DICT_RAW.exact === 'object' ? DICT_RAW.exact : DICT_RAW;
   let dictCount = 0;
   for (const [k, v] of Object.entries(rawSource)) {
     if (k.startsWith('_') || typeof v !== 'string') continue;
     exactMap[k] = v;
-    normMap[k.replace(/\s+/g, ' ').trim()] = v;
+    const collapsed = k.replace(/\s+/g, ' ').trim();
+    if (collapsed) {
+      normMap[collapsed] = v;
+      if (collapsed.length >= 3) {
+        const lower = collapsed.toLowerCase();
+        if (!lowerMap.has(lower)) lowerMap.set(lower, v);
+      }
+    }
     dictCount++;
   }
 
-  const EXCLUDE_SELECTOR = [
-    'code', 'pre', 'kbd', 'samp', 'textarea', 'input', 'style', 'script', 'noscript',
-    '[contenteditable="true"]', '.ProseMirror', '.katex', '.prose', '.markdown',
+  const HARD_EXCLUDE_SELECTOR = [
+    'code', 'pre', 'kbd', 'samp', 'var', 'textarea', 'input', 'style', 'script', 'noscript', 'svg',
+    '[contenteditable="true"]', '.ProseMirror', '.katex', '.monaco-editor', '.xterm',
+    '[data-testid="user-message-content"]', '[data-testid="user-message-bubble"]', '.group\\/user-input-step',
+    '[class*="file-title"]', '[class*="file-path"]', '[data-testid="file-path"]',
     '.select-text.text-base', '.select-text.whitespace-pre-wrap',
     '[data-testid="conversation-row-sidebar"] a[href^="/c/"]',
     '[data-testid="conversation-row-sidebar"] span.truncate',
+    '[data-testid="breadcrumb-segment"]',
+    '[data-testid="side-question-tab-header-name"]',
     '#yz-metrics-pill', '#yz-metrics-tooltip', '#yz-study-toolbar',
     '#yz-token-dashboard-backdrop', '#yz-heat-tip', '.yz-effort-slider-card'
   ].join(', ');
 
+  const CONTENT_EXCLUDE_SELECTOR = '[data-markdown-root], .prose, .markdown';
+  const NOTICE_ALLOW_SELECTOR = '[data-testid="toast-notification"], [data-testid="nux-card"]';
+
   function isExcluded(el) {
-    if (!el || el.nodeType !== 1) return false;
-    return !!(el.closest && el.closest(EXCLUDE_SELECTOR));
+    if (!el || el.nodeType !== 1 || !el.closest) return false;
+    try {
+      if (el.closest(HARD_EXCLUDE_SELECTOR)) return true;
+      if (el.closest(CONTENT_EXCLUDE_SELECTOR) && !el.closest(NOTICE_ALLOW_SELECTOR)) return true;
+    } catch {
+      return false;
+    }
+    return false;
   }
 
   function fmtTimeZh(s) {
@@ -2751,133 +2833,200 @@
       .replace(/(\d+)s\b/g, '$1秒');
   }
 
+  const SPLIT_PREFIX_MAP = new Map([
+    ['worked for', '已运行'],
+    ['thought for', '已思考'],
+    ['started during', '发起于'],
+    ['your plan:', '当前方案：'],
+    ['your plan', '当前方案'],
+    ['available ai credits:', '可用 AI 点数：'],
+    ['available ai credits', '可用 AI 点数'],
+    ['project id:', '项目 ID：'],
+    ['project id', '项目 ID'],
+    ['side question:', '侧边追问：'],
+    ['conversation:', '对话：']
+  ]);
+
+  const DYNAMIC_RULES = [
+    { re: /^Worked for\s+(.+)$/i, fn: (m) => `已运行 ${fmtDurZh(m[1])}` },
+    { re: /^Thought for\s+(.+)$/i, fn: (m) => `已思考 ${fmtDurZh(m[1])}` },
+    {
+      re: /^(\d+)\s*([smhd])\s+ago$/i,
+      fn: (m) => {
+        const unitMap = { s: '秒前', m: '分钟前', h: '小时前', d: '天前' };
+        return `${m[1]}${unitMap[m[2].toLowerCase()] || '前'}`;
+      }
+    },
+    { re: /^Turn\s+(\d+)\s+of\s+(\d+)$/i, fn: (m) => `第 ${m[1]} / ${m[2]} 轮` },
+    { re: /^Turn\s+(\d+)$/i, fn: (m) => `第 ${m[1]} 轮` },
+    {
+      re: /^Load older messages,\s*showing\s+(\d+)\s+of\s+(\d+)$/i,
+      fn: (m) => `加载更早消息（当前显示 ${m[1]} / 共 ${m[2]} 条）`
+    },
+    {
+      re: /^Select model,\s*current:\s*(.+)$/i,
+      fn: (m) => {
+        const rest = m[1].replace(/Applies to \/btw and messages sent after this turn/i, '仅对 /btw 与本轮之后发送的消息生效');
+        return `选择模型，当前：${rest}`;
+      }
+    },
+    {
+      re: /^Agent permissions preset:\s*([^,]+),\s*(.+)$/i,
+      fn: (m) => {
+        const pName = exactMap[m[1].trim()] || m[1].trim();
+        const desc = m[2].trim().replace(/Permissions cannot be changed while the agent is running/i, '智能体运行期间不可更改权限');
+        return `智能体权限预设：${pName}（${desc}）`;
+      }
+    },
+    { re: /^Conversation:\s*(.+)$/i, fn: (m) => `对话：${m[1]}` },
+    { re: /^Cancel\s*\(Ctrl\+D\)$/i, fn: () => '取消 (Ctrl+D)' },
+    { re: /^Select Sidebar Item\s+(\d+)$/i, fn: (m) => `选择侧边栏第 ${m[1]} 项` },
+    { re: /^(\d+)\s+more$/i, fn: (m) => `还有 ${m[1]} 项` },
+    { re: /^(\d+)\s+selected$/i, fn: (m) => `已选 ${m[1]} 项` },
+    { re: /^([\d,]+)\s+tokens$/i, fn: (m) => `${m[1]} Tokens` },
+    { re: /^(\d+)\s+files?\s+changed$/i, fn: (m) => `${m[1]} 个文件已变更` },
+    { re: /^(\d+)\s+tools?$/i, fn: (m) => `${m[1]} 个工具` },
+    { re: /^(\d+)\s+comments?$/i, fn: (m) => `${m[1]} 条评论` },
+    { re: /^See all\s*\((\d+)\)$/i, fn: (m) => `查看全部 (${m[1]})` },
+    { re: /^Plan,\s*(\d+)\s+of\s+(\d+)\s+steps?\s+done$/i, fn: (m) => `计划进度：已完成 ${m[1]} / ${m[2]} 步` },
+    { re: /^(.+?),\s*(\d+)\s+turns?$/i, fn: (m) => `${m[1]}，共 ${m[2]} 轮` },
+    { re: /^Version\s+([\d.]+(?:-[\w.-]+)?)$/i, fn: (m) => `版本 ${m[1]}` },
+    { re: /^Close\s+(.+)$/, attrOnly: true, fn: (m) => `关闭 ${m[1]}` },
+    { re: /^Your Plan:\s*(.+)$/i, fn: (m) => `当前方案：${m[1]}` },
+    { re: /^Available AI Credits:\s*(.+)$/i, fn: (m) => `可用 AI 点数：${m[1]}` },
+    { re: /^Project ID:\s*(.+)$/i, fn: (m) => `项目 ID：${m[1]}` },
+    {
+      re: /^You have used some of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/i,
+      fn: (m) => (m[1].toLowerCase() === 'weekly' ? '本周额度已使用部分，将在 ' : '5 小时额度已使用部分，将在 ') + fmtTimeZh(m[2]) + ' 后完全重置。'
+    },
+    {
+      re: /^You have not used any of your (weekly|5-hour) limit\.$/i,
+      fn: (m) => (m[1].toLowerCase() === 'weekly' ? '本周额度尚未消耗。' : '5 小时额度尚未消耗。')
+    },
+    {
+      re: /^You have reached your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/i,
+      fn: (m) => (m[1].toLowerCase() === 'weekly' ? '本周额度已用尽，将在 ' : '5 小时额度已用尽，将在 ') + fmtTimeZh(m[2]) + ' 后完全重置。'
+    },
+    { re: /^(\d+)\s+active conversations?$/i, fn: (m) => `${m[1]} 个活跃对话` },
+    {
+      re: /^(Show|Hide)\s+(\d+)\s+breakdowns?$/i,
+      fn: (m) => `${m[1].toLowerCase() === 'show' ? '展开' : '收起'} ${m[2]} 项明细`
+    },
+    { re: /^(.+)\s+Weekly Limit$/i, fn: (m) => `${m[1]} 每周额度` }
+  ];
+
   function lookupTranslation(raw, isAttr = false) {
     if (!raw || typeof raw !== 'string') return null;
     if (exactMap[raw]) return exactMap[raw];
-    const trimmed = raw.trim();
+    const parts = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
+    const lead = parts ? parts[1] : '';
+    const trimmed = parts ? parts[2] : raw.trim();
+    const trail = parts ? parts[3] : '';
     if (!trimmed) return null;
-    if (exactMap[trimmed]) return raw.replace(trimmed, exactMap[trimmed]);
-    const collapsed = trimmed.replace(/\s+/g, ' ');
-    if (normMap[collapsed]) return normMap[collapsed];
 
-    let m;
-    if ((m = collapsed.match(/^Worked for\s+(.+)$/i))) {
-      return `已运行 ${fmtDurZh(m[1])}`;
+    if (exactMap[trimmed]) return lead + exactMap[trimmed] + trail;
+    const collapsed = trimmed.replace(/\s+/g, ' ');
+    if (normMap[collapsed]) return lead + normMap[collapsed] + trail;
+
+    const lower = collapsed.toLowerCase();
+    const splitHit = SPLIT_PREFIX_MAP.get(lower);
+    if (splitHit) return lead + splitHit + trail;
+
+    if (collapsed.length >= 3) {
+      const lowerHit = lowerMap.get(lower);
+      if (lowerHit) return lead + lowerHit + trail;
     }
-    if ((m = collapsed.match(/^Thought for\s+(.+)$/i))) {
-      return `已思考 ${fmtDurZh(m[1])}`;
-    }
-    if ((m = collapsed.match(/^(\d+)\s*([smhd])\s+ago$/i))) {
-      const unitMap = { s: '秒前', m: '分钟前', h: '小时前', d: '天前' };
-      return `${m[1]}${unitMap[m[2].toLowerCase()] || '前'}`;
-    }
-    if ((m = collapsed.match(/^Turn\s+(\d+)\s+of\s+(\d+)$/i))) {
-      return `第 ${m[1]} / ${m[2]} 轮`;
-    }
-    if ((m = collapsed.match(/^Turn\s+(\d+)$/i))) {
-      return `第 ${m[1]} 轮`;
-    }
-    if ((m = collapsed.match(/^Load older messages,\s*showing\s+(\d+)\s+of\s+(\d+)$/i))) {
-      return `加载更早消息（当前显示 ${m[1]} / 共 ${m[2]} 条）`;
-    }
-    if ((m = collapsed.match(/^Select model,\s*current:\s*(.+)$/i))) {
-      const rest = m[1].replace(/Applies to \/btw and messages sent after this turn/i, '仅对 /btw 与本轮之后发送的消息生效');
-      return `选择模型，当前：${rest}`;
-    }
-    if ((m = collapsed.match(/^Agent permissions preset:\s*([^,]+),\s*(.+)$/i))) {
-      const pName = exactMap[m[1].trim()] || m[1].trim();
-      const desc = m[2].trim().replace(/Permissions cannot be changed while the agent is running/i, '智能体运行期间不可更改权限');
-      return `智能体权限预设：${pName}（${desc}）`;
-    }
-    if ((m = collapsed.match(/^Conversation:\s*(.+)$/i))) {
-      return `对话：${m[1]}`;
-    }
-    if (/^Cancel\s*\(Ctrl\+D\)$/i.test(collapsed)) {
-      return '取消 (Ctrl+D)';
-    }
-    if ((m = collapsed.match(/^Select Sidebar Item\s+(\d+)$/i))) {
-      return `选择侧边栏第 ${m[1]} 项`;
-    }
-    if ((m = collapsed.match(/^(\d+)\s+more$/i))) {
-      return `还有 ${m[1]} 项`;
-    }
-    if ((m = collapsed.match(/^(\d+)\s+selected$/i))) {
-      return `已选 ${m[1]} 项`;
-    }
-    if ((m = collapsed.match(/^([\d,]+)\s+tokens$/i))) {
-      return `${m[1]} Tokens`;
-    }
-    if ((m = collapsed.match(/^(\d+)\s+files?\s+changed$/i))) {
-      return `${m[1]} 个文件已变更`;
-    }
-    if ((m = collapsed.match(/^(\d+)\s+comments?$/i))) {
-      return `${m[1]} 条评论`;
-    }
-    if ((m = collapsed.match(/^Plan,\s*(\d+)\s+of\s+(\d+)\s+steps?\s+done$/i))) {
-      return `计划进度：已完成 ${m[1]} / ${m[2]} 步`;
-    }
-    if ((m = collapsed.match(/^(.+?),\s*(\d+)\s+turns?$/i))) {
-      return `${m[1]}，共 ${m[2]} 轮`;
-    }
-    if ((m = collapsed.match(/^Version\s+([\d.]+(?:-[\w.-]+)?)$/i))) {
-      return `版本 ${m[1]}`;
-    }
-    if (isAttr && (m = collapsed.match(/^Close\s+(.+)$/))) {
-      return `关闭 ${m[1]}`;
-    }
-    if ((m = collapsed.match(/^Your Plan:\s*(.+)$/i))) {
-      return `当前方案：${m[1]}`;
-    }
-    if (/^Your Plan:?$/i.test(collapsed)) {
-      return '当前方案：';
-    }
-    if ((m = collapsed.match(/^Available AI Credits:\s*(.+)$/i))) {
-      return `可用 AI 点数：${m[1]}`;
-    }
-    if (/^Available AI Credits:?$/i.test(collapsed)) {
-      return '可用 AI 点数：';
-    }
-    if ((m = collapsed.match(/^Project ID:\s*(.+)$/i))) {
-      return `项目 ID：${m[1]}`;
-    }
-    if ((m = collapsed.match(/^You have used some of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/i))) {
-      const prefix = m[1].toLowerCase() === 'weekly' ? '本周额度已使用部分，将在 ' : '5 小时额度已使用部分，将在 ';
-      return prefix + fmtTimeZh(m[2]) + ' 后完全重置。';
-    }
-    if ((m = collapsed.match(/^You have not used any of your (weekly|5-hour) limit\.$/i))) {
-      return m[1].toLowerCase() === 'weekly' ? '本周额度尚未消耗。' : '5 小时额度尚未消耗。';
-    }
-    if ((m = collapsed.match(/^You have reached your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/i))) {
-      const prefix = m[1].toLowerCase() === 'weekly' ? '本周额度已用尽，将在 ' : '5 小时额度已用尽，将在 ';
-      return prefix + fmtTimeZh(m[2]) + ' 后完全重置。';
-    }
-    if ((m = collapsed.match(/^(\d+)\s+active conversations?$/i))) {
-      return `${m[1]} 个活跃对话`;
-    }
-    if ((m = collapsed.match(/^(Show|Hide)\s+(\d+)\s+breakdowns?$/i))) {
-      return `${m[1].toLowerCase() === 'show' ? '展开' : '收起'} ${m[2]} 项明细`;
-    }
-    if ((m = collapsed.match(/^(.+)\s+Weekly Limit$/i))) {
-      return `${m[1]} 每周额度`;
+
+    for (let i = 0; i < DYNAMIC_RULES.length; i++) {
+      const rule = DYNAMIC_RULES[i];
+      if (rule.attrOnly && !isAttr) continue;
+      const m = collapsed.match(rule.re);
+      if (m) return lead + rule.fn(m) + trail;
     }
     return null;
   }
 
+  function isSkinTrackedNode(node) {
+    if (origMap.has(node)) return true;
+    try {
+      if (window.__lm_orig_map && window.__lm_orig_map.has(node)) return true;
+    } catch {}
+    return false;
+  }
+
+  function detectNativeLocalization() {
+    if (FEATURES.i18nForce === true) return false;
+    try {
+      if (root && /^zh(?:-|$)/i.test(String(root.lang || '').trim())) return true;
+      const anchors = [
+        '[data-testid="new-conversation-button"]',
+        '[data-testid="settings-button"]',
+        '[data-testid="automations-button"]',
+        '[data-testid="sidebar-add-project-button"]'
+      ];
+      let nativeCjkHits = 0;
+      for (let i = 0; i < anchors.length; i++) {
+        const el = document.querySelector(anchors[i]);
+        if (!el) continue;
+        let hasExternalCjk = false;
+        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (w.nextNode()) {
+          const tn = w.currentNode;
+          if (/[\u4e00-\u9fa5]/.test(tn.nodeValue || '') && !isSkinTrackedNode(tn)) {
+            hasExternalCjk = true;
+            break;
+          }
+        }
+        if (hasExternalCjk) nativeCjkHits++;
+      }
+      return nativeCjkHits >= 2;
+    } catch {
+      return false;
+    }
+  }
+
+  function pruneDirtyRoots(dirtySet) {
+    const out = [];
+    for (const node of dirtySet) {
+      if (!node) continue;
+      if (node.isConnected === false) continue;
+      let shadowed = false;
+      let p = node.parentNode;
+      while (p) {
+        if (dirtySet.has(p)) {
+          shadowed = true;
+          break;
+        }
+        p = p.parentNode;
+      }
+      if (!shadowed) out.push(node);
+    }
+    return out;
+  }
+
   function translateTextNode(node) {
     if (!node || node.nodeType !== 3) return;
+    if (settledNodes.has(node)) return;
     const parent = node.parentElement;
     if (!parent || isExcluded(parent)) return;
     const cur = node.nodeValue;
-    if (!cur || !/[A-Za-z]/.test(cur)) return;
+    if (!cur || !/[A-Za-z]/.test(cur)) {
+      settledNodes.add(node);
+      return;
+    }
 
     const existing = origMap.get(node);
-    if (existing && cur === existing.translated) return;
+    if (existing && cur === existing.translated) {
+      settledNodes.add(node);
+      return;
+    }
 
     const zh = lookupTranslation(cur);
     if (zh && zh !== cur) {
       origMap.set(node, { original: cur, translated: zh });
       node.nodeValue = zh;
     }
+    settledNodes.add(node);
   }
 
   function translateAttrs(el) {
@@ -2918,6 +3067,7 @@
 
   clearTimers();
   applyVisualPrefs();
+  setupBodyThemeObserver();
   ensureToolbar();
   mountMetricsPill();
   renderMetricsPill();
@@ -2927,57 +3077,94 @@
   window.__yz_toolbar_timer = setInterval(ensureToolbar, 2000);
   window.__yz_metrics_timer = setInterval(requestMetricsUpdate, 2500);
 
+  let i18nStatus = 'disabled';
   if (FEATURES.i18n !== false) {
-    translateSubtree(document.body);
-    const dirty = new Set();
-    let scheduled = false;
+    if (detectNativeLocalization()) {
+      i18nStatus = 'yielded-native';
+    } else {
+      i18nStatus = 'active';
+      translateSubtree(document.body);
+      const dirty = new Set();
+      let scheduled = false;
 
-    const flush = () => {
-      scheduled = false;
-      const batch = Array.from(dirty).slice(0, 120);
-      for (const n of batch) {
-        dirty.delete(n);
-        translateSubtree(n);
-      }
-      if (dirty.size > 0) schedule();
-    };
-    const schedule = () => {
-      if (scheduled) return;
-      scheduled = true;
-      setTimeout(() => requestAnimationFrame(flush), 40);
-    };
+      const flush = () => {
+        scheduled = false;
+        if (dirty.size === 0) return;
+        const roots = dirty.size > 1 ? pruneDirtyRoots(dirty) : Array.from(dirty);
+        dirty.clear();
+        const limit = 150;
+        const count = Math.min(roots.length, limit);
+        for (let i = 0; i < count; i++) {
+          translateSubtree(roots[i]);
+        }
+        if (roots.length > limit) {
+          for (let i = limit; i < roots.length; i++) dirty.add(roots[i]);
+          scheduled = true;
+          requestAnimationFrame(flush);
+        }
+      };
 
-    window.__yz_i18n_observer = new MutationObserver((muts) => {
-      for (let i = 0; i < muts.length; i++) {
-        const m = muts[i];
-        if (m.type === 'characterData') {
-          if (m.target && m.target.parentElement && !isExcluded(m.target.parentElement)) {
-            dirty.add(m.target);
-          }
-        } else if (m.type === 'attributes') {
-          translateAttrs(m.target);
-        } else if (m.type === 'childList') {
-          if (m.target && m.target.nodeType === 1 && isExcluded(m.target)) continue;
-          for (let j = 0; j < m.addedNodes.length; j++) {
-            dirty.add(m.addedNodes[j]);
+      const schedule = () => {
+        if (scheduled) return;
+        scheduled = true;
+        if (typeof queueMicrotask === 'function') {
+          queueMicrotask(flush);
+        } else {
+          Promise.resolve().then(flush);
+        }
+      };
+
+      window.__yz_i18n_observer = new MutationObserver((muts) => {
+        for (let i = 0; i < muts.length; i++) {
+          const m = muts[i];
+          if (m.type === 'characterData') {
+            const tn = m.target;
+            if (!tn) continue;
+            const rec = origMap.get(tn);
+            if (rec && tn.nodeValue === rec.translated) continue;
+            settledNodes.delete(tn);
+            if (tn.parentElement && !isExcluded(tn.parentElement)) {
+              dirty.add(tn);
+            }
+          } else if (m.type === 'attributes') {
+            if (m.target && m.target.nodeType === 1) {
+              const curVal = m.attributeName ? m.target.getAttribute(m.attributeName) : '';
+              if (curVal && /[A-Za-z]/.test(curVal)) translateAttrs(m.target);
+            }
+          } else if (m.type === 'childList') {
+            if (m.target && m.target.nodeType === 1 && isExcluded(m.target)) continue;
+            for (let j = 0; j < m.addedNodes.length; j++) {
+              dirty.add(m.addedNodes[j]);
+            }
           }
         }
-      }
-      if (dirty.size > 0) schedule();
-    });
-
-    if (document.body) {
-      window.__yz_i18n_observer.observe(document.body, {
-        childList: true,
-        subtree: true,
-        characterData: true,
-        attributes: true,
-        attributeFilter: ['title', 'placeholder', 'aria-label']
+        if (dirty.size > 0) schedule();
       });
+
+      if (document.body) {
+        window.__yz_i18n_observer.observe(document.body, {
+          childList: true,
+          subtree: true,
+          characterData: true,
+          attributes: true,
+          attributeFilter: ['title', 'placeholder', 'aria-label']
+        });
+      }
     }
   } else {
     restoreTranslations(document.body);
   }
+
+  window.__yz_i18n_debug = {
+    lookupTranslation,
+    isExcluded,
+    pruneDirtyRoots,
+    detectNativeLocalization,
+    translateSubtree,
+    restoreTranslations,
+    getStatus: () => i18nStatus,
+    dictCount
+  };
 
   window.__yz_version = VERSION;
   window.__yz_state = () => ({
@@ -2988,6 +3175,7 @@
     toolbarMounted: !!document.getElementById('yz-study-toolbar'),
     pillMounted: !!document.getElementById('yz-metrics-pill'),
     pillText: document.getElementById('yz-metrics-pill')?.textContent || '',
+    i18nStatus,
     dictCount
   });
 })(__YZ_BOOT__);
