@@ -132,6 +132,7 @@
 
   if (!ENABLED) {
     clearTimers();
+  try { document.querySelectorAll('.lm-ctx-counter, .yz-ctx-counter').forEach((n) => n.remove()); } catch {}
     for (const id of ['yz-theme-style', 'yz-study-toolbar', 'yz-metrics-pill', 'yz-metrics-tooltip', 'yz-token-dashboard-backdrop', 'yz-heat-tip']) {
       const el = document.getElementById(id);
       if (el) el.remove();
@@ -139,6 +140,8 @@
     try {
       const wraps = document.querySelectorAll('.yz-effort-inline-wrap, .yz-effort-slider-card, .yz-ctx-counter');
       for (let i = 0; i < wraps.length; i++) wraps[i].remove();
+      const inlineFooters = document.querySelectorAll('.yz-footer-ctx-inline');
+      for (let i = 0; i < inlineFooters.length; i++) inlineFooters[i].classList.remove('yz-footer-ctx-inline');
       const enhanced = document.querySelectorAll('.yz-effort-enhanced');
       for (let i = 0; i < enhanced.length; i++) enhanced[i].classList.remove('yz-effort-enhanced');
       const hiddenSub = document.querySelectorAll('.yz-effort-hidden-submenu');
@@ -370,7 +373,6 @@
       host.insertBefore(bar, anchor);
     }
     applyVisualPrefs();
-    renderContextCounters(window.__yz_last_metrics, document.getElementById('antigravity.agentSidePanelInputBox'));
   }
 
   // --------------------------------------------------------------------------
@@ -578,7 +580,18 @@
       const w = ch.getBoundingClientRect().width;
       if (w > 0) naturalLeft += Math.ceil(w);
     }
-    const rightWidth = rightGroup ? Math.ceil(rightGroup.getBoundingClientRect().width) : 0;
+    let rightWidth = 0;
+    if (rightGroup) {
+      let visibleRight = 0;
+      for (let i = 0; i < rightGroup.children.length; i++) {
+        const w = rightGroup.children[i].getBoundingClientRect().width;
+        if (w > 0) {
+          rightWidth += Math.ceil(w);
+          visibleRight++;
+        }
+      }
+      if (visibleRight > 1) rightWidth += (visibleRight - 1) * 4;
+    }
     const footerWidth = Math.floor(footer.getBoundingClientRect().width || footer.clientWidth || 0);
 
     if (pill && wasInLeft) pill.style.display = prevDisplay;
@@ -629,99 +642,6 @@
     return { pill, footer, leftGroup, avail };
   }
 
-  function renderContextCounters(metrics, activeBox) {
-    const inds = document.querySelectorAll('button[data-testid="context-usage-indicator"]');
-    if (!inds.length) return;
-    if (FEATURES.metrics === false) {
-      for (let i = 0; i < inds.length; i++) {
-        const next = inds[i].nextElementSibling;
-        if (next && next.classList && next.classList.contains('yz-ctx-counter')) next.remove();
-      }
-      return;
-    }
-
-    const warnThreshold = Number(CFG.contextWarnTokens) || 220000;
-    for (let i = 0; i < inds.length; i++) {
-      const ind = inds[i];
-      const rawAria = ind.getAttribute('data-yz-orig-aria-label') || ind.getAttribute('aria-label') || '';
-      const pctM = rawAria.match(/(\d{1,3})\s*%/);
-      const nativePct = pctM ? Math.min(100, Math.max(0, parseInt(pctM[1], 10))) : null;
-
-      const indBox = ind.closest('.surface-composer');
-      const isActive =
-        !activeBox ||
-        !indBox ||
-        indBox === activeBox ||
-        indBox.id === 'antigravity.agentSidePanelInputBox';
-
-      let usedTokens = 0;
-      let limitTokens = 0;
-      let pct = nativePct;
-      if (isActive && metrics && metrics.ctxUsed > 0) {
-        usedTokens = metrics.ctxUsed;
-        limitTokens = metrics.ctxLimit || 0;
-        if (pct === null && limitTokens > 0) {
-          pct = Math.min(100, Math.round((usedTokens / limitTokens) * 100));
-        }
-      }
-
-      let badge =
-        ind.nextElementSibling && ind.nextElementSibling.classList.contains('yz-ctx-counter')
-          ? ind.nextElementSibling
-          : null;
-
-      if (usedTokens <= 0 && pct === null) {
-        if (badge) badge.style.display = 'none';
-        continue;
-      }
-
-      if (!badge) {
-        badge = document.createElement('button');
-        badge.type = 'button';
-        badge.className = 'yz-ctx-counter';
-        badge.addEventListener('click', (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          try { ind.click(); } catch {}
-        });
-        ind.after(badge);
-      }
-
-      const boxW = indBox ? (indBox.getBoundingClientRect().width || window.innerWidth) : window.innerWidth;
-      let nextHtml = '';
-      if (boxW >= 480 && usedTokens > 0) {
-        nextHtml = `<span class="yz-ctx-len">${fmtK(usedTokens)}</span>`;
-        if (pct !== null) {
-          nextHtml += `<span class="yz-ctx-dot">·</span><span class="yz-ctx-pct">${pct}%</span>`;
-        }
-      } else {
-        nextHtml = `<span class="yz-ctx-pct">${pct !== null ? `${pct}%` : fmtK(usedTokens)}</span>`;
-      }
-
-      if (badge.getAttribute('data-sig') !== nextHtml) {
-        badge.setAttribute('data-sig', nextHtml);
-        badge.innerHTML = nextHtml;
-      }
-
-      const level =
-        pct !== null && pct >= 85
-          ? 'crit'
-          : ((pct !== null && pct >= 60) || usedTokens >= warnThreshold)
-            ? 'warn'
-            : 'ok';
-      badge.setAttribute('data-ctx-level', level);
-
-      if (usedTokens > 0 && limitTokens > 0) {
-        badge.title = `上下文 ${fmtK(usedTokens)} / ${fmtK(limitTokens)} (${pct != null ? pct : Math.round((usedTokens / limitTokens) * 100)}%) · 点击查看窗口明细与模型用量`;
-      } else if (usedTokens > 0) {
-        badge.title = `上下文 ${fmtK(usedTokens)} · 点击查看窗口明细与模型用量`;
-      } else {
-        badge.title = `上下文窗口已用 ${pct}% · 点击查看窗口明细与模型用量`;
-      }
-      badge.style.display = 'inline-flex';
-    }
-  }
-
   function buildPillNodes(containerLeft, containerRight, m, tier) {
     const dot = document.createElement('span');
     dot.className = 'yz-pill-dot';
@@ -737,6 +657,7 @@
     const ctxPct = m.ctxLimit > 0 ? Math.min(100, Math.round((m.ctxUsed / m.ctxLimit) * 100)) : 0;
 
     if (tier === 'full' || tier === 'compact' || tier === 'wrapped') {
+      let hasItem = false;
       if (m.tokPerSec) {
         const item = document.createElement('span');
         item.className = 'yz-m-item';
@@ -746,10 +667,11 @@
         tps.textContent = `${Math.round(m.tokPerSec)}/s`;
         item.appendChild(tps);
         containerRight.appendChild(item);
+        hasItem = true;
       }
 
       if ((tier === 'full' || tier === 'wrapped') && m.ttftSec != null) {
-        if (m.tokPerSec) containerRight.appendChild(makeSep());
+        if (hasItem) containerRight.appendChild(makeSep());
         const item = document.createElement('span');
         item.className = 'yz-m-item';
         item.appendChild(createTinyIcon('M8 4.5V8l2.3 1.4M8 14a6 6 0 100-12 6 6 0 000 12z'));
@@ -758,31 +680,11 @@
         ttft.textContent = `${m.ttftSec.toFixed(1)}s`;
         item.appendChild(ttft);
         containerRight.appendChild(item);
+        hasItem = true;
       }
 
-      if (m.tokPerSec || ((tier === 'full' || tier === 'wrapped') && m.ttftSec != null)) {
-        containerRight.appendChild(makeSep());
-      }
-
-      const item = document.createElement('span');
-      item.className = 'yz-m-item';
-      item.appendChild(createTinyIcon('M8 12.5V3.5M4.5 6.8L8 3.3l3.5 3.5'));
-      const out = document.createElement('span');
-      out.className = 'yz-m-out';
-      out.textContent = fmtK(m.outputTokens);
-      item.appendChild(out);
-      containerRight.appendChild(item);
-    } else {
-      if (m.tokPerSec) {
-        const item = document.createElement('span');
-        item.className = 'yz-m-item';
-        item.appendChild(createTinyIcon('M9.2 1.8L3.6 9.2h4.2L6.8 14.2l5.6-7.4H8.2z'));
-        const tps = document.createElement('span');
-        tps.className = 'yz-m-tps';
-        tps.textContent = `${Math.round(m.tokPerSec)}/s`;
-        item.appendChild(tps);
-        containerRight.appendChild(item);
-      } else {
+      if (tier === 'full' || tier === 'wrapped') {
+        if (hasItem) containerRight.appendChild(makeSep());
         const item = document.createElement('span');
         item.className = 'yz-m-item';
         item.appendChild(createTinyIcon('M8 12.5V3.5M4.5 6.8L8 3.3l3.5 3.5'));
@@ -791,7 +693,30 @@
         out.textContent = fmtK(m.outputTokens);
         item.appendChild(out);
         containerRight.appendChild(item);
+        hasItem = true;
       }
+
+      if (hasItem) containerRight.appendChild(makeSep());
+
+      const ctxWrap = document.createElement('span');
+      ctxWrap.className = 'yz-ctx-wrap';
+      const track = document.createElement('span');
+      track.className = 'yz-ctx-track';
+      const fill = document.createElement('span');
+      fill.className = 'yz-ctx-fill';
+      fill.style.width = `${ctxPct}%`;
+      track.appendChild(fill);
+      const ctxTxt = document.createElement('span');
+      ctxTxt.className = 'yz-m-ctx';
+      ctxTxt.textContent = `${ctxPct}%`;
+      ctxWrap.appendChild(track);
+      ctxWrap.appendChild(ctxTxt);
+      containerRight.appendChild(ctxWrap);
+    } else {
+      const ctxTxt = document.createElement('span');
+      ctxTxt.className = 'yz-m-ctx';
+      ctxTxt.textContent = `${ctxPct}%`;
+      containerRight.appendChild(ctxTxt);
     }
 
     const warnThreshold = Number(CFG.contextWarnTokens) || 220000;
@@ -801,8 +726,6 @@
   function renderMetricsPill(data) {
     if (data !== undefined) window.__yz_last_metrics = data;
     const m = window.__yz_last_metrics;
-    const box = document.getElementById('antigravity.agentSidePanelInputBox');
-    renderContextCounters(m, box);
 
     const mounted = mountMetricsPill();
     if (!mounted) return;
@@ -810,12 +733,13 @@
 
     if (!m || !m.outputTokens) {
       pill.style.display = 'none';
+      footer.classList.remove('yz-footer-ctx-inline');
       return;
     }
 
     pill.title = '悬停查看本轮遥测；点击打开每日 Token 用量看板';
-    const tierOrder = avail >= 165 ? ['full', 'compact', 'micro', 'wrapped']
-      : avail >= 105 ? ['compact', 'micro', 'wrapped']
+    const tierOrder = avail >= 210 ? ['full', 'compact', 'micro', 'wrapped']
+      : avail >= 115 ? ['compact', 'micro', 'wrapped']
       : avail >= 56 ? ['micro', 'wrapped']
       : ['wrapped'];
 
@@ -855,6 +779,7 @@
       }
     }
     pill.setAttribute('data-tier', chosenTier);
+    footer.classList.toggle('yz-footer-ctx-inline', chosenTier !== 'wrapped');
   }
 
   const BUDGET_KEY = 'yz_daily_token_budget';
@@ -3474,7 +3399,10 @@
       return;
     }
 
-    const zh = lookupTranslation(cur);
+    let zh = lookupTranslation(cur);
+    if ((!zh || zh === cur) && cur.trim() === 'Free' && parent.closest && parent.closest('[data-testid="context-usage-panel"]')) {
+      zh = cur.replace('Free', '可用余量');
+    }
     if (zh && zh !== cur) {
       origMap.set(node, { original: cur, translated: zh });
       node.nodeValue = zh;
@@ -3519,6 +3447,7 @@
   }
 
   clearTimers();
+  try { document.querySelectorAll('.lm-ctx-counter, .yz-ctx-counter').forEach((n) => n.remove()); } catch {}
   applyVisualPrefs();
   setupBodyThemeObserver();
   ensureToolbar();
@@ -3629,8 +3558,7 @@
     toolbarMounted: !!document.getElementById('yz-study-toolbar'),
     pillMounted: !!document.getElementById('yz-metrics-pill'),
     pillText: document.getElementById('yz-metrics-pill')?.textContent || '',
-    ctxCounterMounted: !!document.querySelector('.yz-ctx-counter'),
-    ctxCounterText: document.querySelector('.yz-ctx-counter')?.textContent || '',
+    footerCtxInline: !!document.querySelector('.yz-footer-ctx-inline'),
     quotaRingMounted: root.getAttribute('data-yz-quota-ring') === 'on' && !!document.querySelector('.surface-composer.bg-card-border'),
     quotaState: window.__yz_quota_state || null,
     i18nStatus,

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.10",
-  "releasedAt": "2026-12-15T12:38:13.032Z",
+  "version": "1.2.11",
+  "releasedAt": "2026-12-15T12:48:54.692Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "feat: move context length counter beside official ring & redesign context/quota popover",
+  "notes": "feat: restore pill with right-aligned context, dock official ring beside pill & refine popover aesthetics",
   "files": {
     "cli.mjs": {
       "sha256": "1054308d8e5ec439768dc8d99a2549b0843258330fcc3d8f7bd1da8763da703f",
@@ -24,12 +24,12 @@
       "bytes": 11887
     },
     "src/runtime.js": {
-      "sha256": "92bcf3e3ad26c394a0745acbf094bf7d32a59f841f3285d0e96a799050ba3628",
-      "bytes": 138546
+      "sha256": "4769fbf3ce6a0cfba51c5360d8217f58c929f14edb369c2c8f8771ee70525987",
+      "bytes": 135858
     },
     "src/theme.css": {
-      "sha256": "0bd8453696e73eb2cf834a03b5be88c9740e75cf9b204e59679e04c7024fff37",
-      "bytes": 62718
+      "sha256": "d18e6c8e60ab350d6f495bee2a607573bf4e598ba8c9cbef4bfa5d5f0c276607",
+      "bytes": 64607
     },
     "src/i18n.json": {
       "sha256": "1b98616ee2b98c3d0858eb4964ac3d9ec4f6defdbd840cd7ee29628a6616cee0",
