@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.7",
-  "releasedAt": "2026-12-15T12:18:45.656Z",
+  "version": "1.2.8",
+  "releasedAt": "2026-12-15T12:21:52.426Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "修复热更新残留 ResizeObserver 导致输入框黑块 bug、严格隔离官方额度面板防误捕获串台，并将下弧周额度升级为星云紫粉丝绸渐变",
+  "notes": "修复输入框 #antigravity.agentSidePanelInputBox ID 权重覆盖导致下弧周额度显示旧暖黄旋转环的问题，全面切为星云紫粉丝绸渐变",
   "files": {
     "cli.mjs": {
       "sha256": "1054308d8e5ec439768dc8d99a2549b0843258330fcc3d8f7bd1da8763da703f",
@@ -28,8 +28,8 @@
       "bytes": 134101
     },
     "src/theme.css": {
-      "sha256": "25b3f7e7ce720f2a82350d626fb45a949489bd876d6d775c08aeaf2f31bd0668",
-      "bytes": 51287
+      "sha256": "a19d70138a9e4d06929b05d53b22e8d0f14f65b0626ea043b4a0907584d330cf",
+      "bytes": 52788
     },
     "src/i18n.json": {
       "sha256": "5ff475783aa69d4e8b4de7a03086ff4f10c88c6924ef6cc2f9d3f8615c3c1d4d",
