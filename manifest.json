@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.8",
-  "releasedAt": "2026-12-15T12:21:52.426Z",
+  "version": "1.2.9",
+  "releasedAt": "2026-12-15T12:25:20.679Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "修复输入框 #antigravity.agentSidePanelInputBox ID 权重覆盖导致下弧周额度显示旧暖黄旋转环的问题，全面切为星云紫粉丝绸渐变",
+  "notes": "适配官方 5h limit 精确文案并修复重置倒计时误匹配 5h 标签的问题",
   "files": {
     "cli.mjs": {
       "sha256": "1054308d8e5ec439768dc8d99a2549b0843258330fcc3d8f7bd1da8763da703f",
@@ -24,8 +24,8 @@
       "bytes": 11887
     },
     "src/runtime.js": {
-      "sha256": "0b5e151302d8d29ebd4b4a20315c908d5633c25cac953a398defa884812069e0",
-      "bytes": 134101
+      "sha256": "ffa15ba40f05af0f8ba7f84611d5ab77ee10b31d6ad51c7f16857c49ec176e84",
+      "bytes": 134263
     },
     "src/theme.css": {
       "sha256": "a19d70138a9e4d06929b05d53b22e8d0f14f65b0626ea043b4a0907584d330cf",

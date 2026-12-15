@@ -2800,10 +2800,12 @@
 
   function parseDurationToMs(text) {
     if (!text) return 0;
+    const resetSub = text.match(/(?:resets?\s+in|重置(?:倒计时|于)?)[\s:：]*([^\n%]+)/i);
+    const target = resetSub ? resetSub[1] : text;
     let ms = 0;
-    const d = text.match(/(\d+)\s*(?:d|days?|天)/i);
-    const h = text.match(/(\d+)\s*(?:h|hrs?|hours?|小时)/i);
-    const m = text.match(/(\d+)\s*(?:m|mins?|minutes?|分钟?)/i);
+    const d = target.match(/(\d+)\s*(?:d|days?|天)/i);
+    const h = target.match(/(\d+)\s*(?:h|hrs?|hours?|小时)/i);
+    const m = target.match(/(\d+)\s*(?:m|mins?|minutes?|分钟?)/i);
     if (d) ms += parseInt(d[1], 10) * 86400 * 1000;
     if (h) ms += parseInt(h[1], 10) * 3600 * 1000;
     if (m) ms += parseInt(m[1], 10) * 60 * 1000;
@@ -2856,7 +2858,7 @@
     let cur = el;
     for (let i = 0; i < 8 && cur && cur !== document.body; i++) {
       const t = (cur.textContent || '').trim();
-      if (t.length < 3000 && /(?:Models\s*&\s*Usage|模型与用量|Model\s*Quota|模型配额)/i.test(t)) {
+      if (t.length < 3000 && /(?:Models\s*&\s*Usage|模型与用量|Model\s*Quota|模型配额|用量统计|Gemini\s*模型)/i.test(t)) {
         return true;
       }
       cur = cur.parentElement;
@@ -2870,7 +2872,7 @@
       const txt = (cur.textContent || '').trim();
       const hasVal = /%/.test(txt) || !!(cur.querySelector && cur.querySelector('[role="progressbar"][aria-valuenow]'));
       if (hasVal && txt.length < 220) {
-        const has5h = /(?:five[\s-]*hour|5[\s-]*(?:hour|hr))[\s\w-]*limit|5\s*小时剩余额度|5\s*小时额度/i.test(txt);
+        const has5h = /(?:five[\s-]*hour|5[\s-]*(?:hour|hr|h))[\s\w-]*limit|5\s*小时(?:剩余)?额度/i.test(txt);
         const hasWk = /weekly[\s\w-]*limit|每周剩余额度|每周额度/i.test(txt);
         if (!(has5h && hasWk)) return cur;
       }
@@ -2900,7 +2902,7 @@
       if (isExcludedQuotaNode(el) || el.children.length > 4) continue;
       const txt = (el.textContent || '').trim();
       if (!txt || txt.length > 90) continue;
-      const is5h = /(?:five[\s-]*hour|5[\s-]*(?:hour|hr))[\s\w-]*limit|5\s*小时剩余额度|5\s*小时额度/i.test(txt);
+      const is5h = /(?:five[\s-]*hour|5[\s-]*(?:hour|hr|h))[\s\w-]*limit|5\s*小时(?:剩余)?额度/i.test(txt);
       const isWk = /weekly[\s\w-]*limit|每周剩余额度|每周额度/i.test(txt);
       if (!is5h && !isWk) continue;
       if (!isOfficialQuotaContainer(el)) continue;
