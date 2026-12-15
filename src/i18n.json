@@ -1359,6 +1359,10 @@
     "Timeline": "时间线",
     "Message Board": "消息板",
     "Show": "展开",
-    "Hide": "收起"
+    "Hide": "收起",
+    "Context Window": "上下文窗口",
+    "Instructions and tools": "指令与工具",
+    "Weekly limit": "每周额度",
+    "5h limit": "5 小时额度"
   }
 }
