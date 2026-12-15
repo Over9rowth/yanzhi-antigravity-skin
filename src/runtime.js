@@ -108,6 +108,18 @@
       try { window.__yz_effort_observer.disconnect(); } catch {}
       window.__yz_effort_observer = null;
     }
+    if (window.__yz_quota_observer) {
+      try { window.__yz_quota_observer.disconnect(); } catch {}
+      window.__yz_quota_observer = null;
+    }
+    if (window.__yz_quota_ro) {
+      try { window.__yz_quota_ro.disconnect(); } catch {}
+      window.__yz_quota_ro = null;
+    }
+    if (window.__yz_quota_timer) {
+      try { clearInterval(window.__yz_quota_timer); } catch {}
+      window.__yz_quota_timer = null;
+    }
     if (window.__yz_body_class_observer) {
       try { window.__yz_body_class_observer.disconnect(); } catch {}
       window.__yz_body_class_observer = null;
@@ -1461,6 +1473,7 @@
       if (!stats) return;
       window.__yz_token_stats = stats;
       renderTokenDashboard();
+      if (typeof window.__yz_refresh_quota_ring === 'function') window.__yz_refresh_quota_ring();
     } catch {}
   };
 
@@ -2762,6 +2775,399 @@
   }
 
   // --------------------------------------------------------------------------
+  // 3.5 输入框上下双弧 Gemini 额度仪（A 被动读屏校准 + B 本地 SQLite 滚动跟进）
+  // --------------------------------------------------------------------------
+  const QUOTA_ANCHOR_KEY = 'yz_gemini_quota_anchor_v1';
+  const QUOTA_5H_MS = 5 * 3600 * 1000;
+  const QUOTA_7D_MS = 7 * 86400 * 1000;
+  let quotaUidCounter = 0;
+
+  function readQuotaAnchor() {
+    try {
+      const raw = localStorage.getItem(QUOTA_ANCHOR_KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      return obj && typeof obj === 'object' ? obj : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeQuotaAnchor(anchor) {
+    try {
+      localStorage.setItem(QUOTA_ANCHOR_KEY, JSON.stringify(anchor));
+    } catch {}
+  }
+
+  function parseDurationToMs(text) {
+    if (!text) return 0;
+    let ms = 0;
+    const d = text.match(/(\d+)\s*(?:d|days?|天)/i);
+    const h = text.match(/(\d+)\s*(?:h|hrs?|hours?|小时)/i);
+    const m = text.match(/(\d+)\s*(?:m|mins?|minutes?|分钟?)/i);
+    if (d) ms += parseInt(d[1], 10) * 86400 * 1000;
+    if (h) ms += parseInt(h[1], 10) * 3600 * 1000;
+    if (m) ms += parseInt(m[1], 10) * 60 * 1000;
+    return ms;
+  }
+
+  function extractPercentFromBlock(blockText, el) {
+    if (!blockText) return null;
+    const m = blockText.match(/(\d{1,3}(?:\.\d+)?)\s*%/);
+    if (m) {
+      let v = parseFloat(m[1]);
+      if (Number.isFinite(v) && v >= 0 && v <= 100) {
+        if (/used|已用|消耗/i.test(blockText) && !/remaining|剩余/i.test(blockText)) {
+          v = 100 - v;
+        }
+        return Math.max(0, Math.min(100, Math.round(v)));
+      }
+    }
+    if (el && el.querySelector) {
+      const pb = el.querySelector('[role="progressbar"][aria-valuenow]');
+      if (pb) {
+        const av = parseFloat(pb.getAttribute('aria-valuenow') || '');
+        if (Number.isFinite(av) && av >= 0 && av <= 100) return Math.round(av);
+      }
+      const wBar = el.querySelector('[style*="width:"]');
+      if (wBar) {
+        const wm = String(wBar.getAttribute('style') || '').match(/width\s*:\s*(\d{1,3}(?:\.\d+)?)\s*%/i);
+        if (wm) {
+          const wv = parseFloat(wm[1]);
+          if (Number.isFinite(wv) && wv >= 0 && wv <= 100) return Math.round(wv);
+        }
+      }
+    }
+    return null;
+  }
+
+  function findQuotaBlock(labelEl) {
+    let cur = labelEl;
+    for (let i = 0; i < 5 && cur && cur !== document.body; i++) {
+      const txt = (cur.textContent || '').trim();
+      if (/%/.test(txt) && txt.length < 240) return cur;
+      cur = cur.parentElement;
+    }
+    return labelEl.parentElement || labelEl;
+  }
+
+  function getContextText(el) {
+    let cur = el;
+    for (let i = 0; i < 6 && cur && cur !== document.body; i++) {
+      const t = (cur.textContent || '').trim();
+      if (t.length > 40 && t.length < 1200) return t;
+      cur = cur.parentElement;
+    }
+    return '';
+  }
+
+  function passiveCaptureOfficialQuota(rootEl) {
+    if (!rootEl || !rootEl.querySelectorAll) return false;
+    if (rootEl.closest && (rootEl.closest('.yz-quota-ring') || rootEl.closest('.yz-quota-tip') || rootEl.closest('#yz-token-modal'))) {
+      return false;
+    }
+    const candidates = rootEl.querySelectorAll('div, span, p, section');
+    const found5h = [];
+    const foundWk = [];
+    const limit = Math.min(candidates.length, 600);
+    for (let i = 0; i < limit; i++) {
+      const el = candidates[i];
+      if (el.closest && (el.closest('.yz-quota-ring') || el.closest('.yz-quota-tip') || el.closest('#yz-token-modal'))) continue;
+      if (el.children.length > 4) continue;
+      const txt = (el.textContent || '').trim();
+      if (!txt || txt.length > 90) continue;
+      const is5h = /five[\s-]*hour|5[\s-]*hour|5\s*小时/i.test(txt);
+      const isWk = /weekly|每周|7\s*天/i.test(txt);
+      if (!is5h && !isWk) continue;
+      const blk = findQuotaBlock(el);
+      const blkTxt = (blk.textContent || '').trim();
+      const pct = extractPercentFromBlock(blkTxt, blk);
+      if (pct == null) continue;
+      const ctxTxt = getContextText(blk);
+      const isGem = /gemini|neon|carbon|hydrogen/i.test(ctxTxt);
+      const isOther = /claude|anthropic|gpt|openai/i.test(ctxTxt) && !isGem;
+      const score = isGem ? 2 : (isOther ? 0 : 1);
+      const resetMs = parseDurationToMs(blkTxt);
+      const rec = { pct, resetAt: resetMs > 0 ? Date.now() + resetMs : 0, score };
+      if (is5h) found5h.push(rec);
+      if (isWk) foundWk.push(rec);
+    }
+    if (found5h.length === 0 && foundWk.length === 0) return false;
+    found5h.sort((a, b) => b.score - a.score);
+    foundWk.sort((a, b) => b.score - a.score);
+    const prev = readQuotaAnchor() || {};
+    const rolling = (window.__yz_token_stats && window.__yz_token_stats.rolling) || {};
+    const now = Date.now();
+    const next = {
+      pct5h: found5h[0] ? found5h[0].pct : prev.pct5h,
+      reset5hAt: found5h[0] && found5h[0].resetAt ? found5h[0].resetAt : (prev.reset5hAt || 0),
+      pctWeekly: foundWk[0] ? foundWk[0].pct : prev.pctWeekly,
+      resetWeeklyAt: foundWk[0] && foundWk[0].resetAt ? foundWk[0].resetAt : (prev.resetWeeklyAt || 0),
+      base5hNet: Number(rolling.gemini5hNet) || 0,
+      base7dNet: Number(rolling.gemini7dNet) || 0,
+      capturedAt: now
+    };
+    const changed =
+      next.pct5h !== prev.pct5h ||
+      next.pctWeekly !== prev.pctWeekly ||
+      !prev.capturedAt ||
+      now - prev.capturedAt > 5000;
+    if (changed) {
+      writeQuotaAnchor(next);
+      return true;
+    }
+    return false;
+  }
+
+  function computeQuotaDisplay() {
+    const now = Date.now();
+    const budget5h = Math.max(200000, Number(CFG.quota5hNetBudget) || 4000000);
+    const budget7d = Math.max(1000000, Number(CFG.quota7dNetBudget) || 20000000);
+    const rolling = (window.__yz_token_stats && window.__yz_token_stats.rolling) || {};
+    const net5h = Number(rolling.gemini5hNet) || Number(rolling.all5hNet) || 0;
+    const net7d = Number(rolling.gemini7dNet) || Number(rolling.all7dNet) || 0;
+
+    const anchor = readQuotaAnchor();
+    let pct5h;
+    let pctWeekly;
+    let mode = 'local';
+    let capturedAt = 0;
+
+    if (anchor && typeof anchor.pct5h === 'number' && typeof anchor.pctWeekly === 'number') {
+      capturedAt = Number(anchor.capturedAt) || 0;
+      const anchorFresh5h = !(anchor.reset5hAt && now >= anchor.reset5hAt) && now - capturedAt < QUOTA_5H_MS;
+      const anchorFreshWk = !(anchor.resetWeeklyAt && now >= anchor.resetWeeklyAt) && now - capturedAt < QUOTA_7D_MS;
+
+      if (anchorFresh5h) {
+        const delta5h = Math.max(0, net5h - (Number(anchor.base5hNet) || 0));
+        pct5h = Math.max(0, Math.min(100, anchor.pct5h - (delta5h / budget5h) * 100));
+      } else {
+        pct5h = Math.max(0, Math.min(100, 100 - (net5h / budget5h) * 100));
+      }
+
+      if (anchorFreshWk) {
+        const delta7d = Math.max(0, net7d - (Number(anchor.base7dNet) || 0));
+        pctWeekly = Math.max(0, Math.min(100, anchor.pctWeekly - (delta7d / budget7d) * 100));
+      } else {
+        pctWeekly = Math.max(0, Math.min(100, 100 - (net7d / budget7d) * 100));
+      }
+
+      if (anchorFresh5h || anchorFreshWk) {
+        mode = 'calibrated';
+      }
+    } else {
+      pct5h = Math.max(0, Math.min(100, 100 - (net5h / budget5h) * 100));
+      pctWeekly = Math.max(0, Math.min(100, 100 - (net7d / budget7d) * 100));
+    }
+
+    return {
+      pct5h: Math.round(pct5h),
+      pctWeekly: Math.round(pctWeekly),
+      mode,
+      capturedAt,
+      net5h,
+      net7d
+    };
+  }
+
+  function buildDualArcPaths(w, h) {
+    const pad = 1.5;
+    const x0 = pad;
+    const x1 = Math.max(pad + 20, w - pad);
+    const y0 = pad;
+    const y1 = Math.max(pad + 20, h - pad);
+    const r = Math.min(16, (x1 - x0) / 3, (y1 - y0) / 2 - 4);
+    const ym = (y0 + y1) / 2;
+    const gap = 3;
+    const topEndY = Math.max(y0 + r, ym - gap);
+    const botStartY = Math.min(y1 - r, ym + gap);
+
+    const topD = [
+      `M ${x0.toFixed(2)} ${topEndY.toFixed(2)}`,
+      `L ${x0.toFixed(2)} ${(y0 + r).toFixed(2)}`,
+      `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${(x0 + r).toFixed(2)} ${y0.toFixed(2)}`,
+      `L ${(x1 - r).toFixed(2)} ${y0.toFixed(2)}`,
+      `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${x1.toFixed(2)} ${(y0 + r).toFixed(2)}`,
+      `L ${x1.toFixed(2)} ${topEndY.toFixed(2)}`
+    ].join(' ');
+
+    const botD = [
+      `M ${x0.toFixed(2)} ${botStartY.toFixed(2)}`,
+      `L ${x0.toFixed(2)} ${(y1 - r).toFixed(2)}`,
+      `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 0 ${(x0 + r).toFixed(2)} ${y1.toFixed(2)}`,
+      `L ${(x1 - r).toFixed(2)} ${y1.toFixed(2)}`,
+      `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 0 ${x1.toFixed(2)} ${(y1 - r).toFixed(2)}`,
+      `L ${x1.toFixed(2)} ${botStartY.toFixed(2)}`
+    ].join(' ');
+
+    return { topD, botD };
+  }
+
+  function applyArcStroke(pathEl, pct, gradId) {
+    if (!pathEl) return;
+    const len = pathEl.getTotalLength();
+    if (!Number.isFinite(len) || len <= 0) return;
+    const ratio = Math.max(0, Math.min(1, pct / 100));
+    pathEl.style.strokeDasharray = `${len.toFixed(2)} ${len.toFixed(2)}`;
+    pathEl.style.strokeDashoffset = `${(len * (1 - ratio)).toFixed(2)}`;
+    pathEl.setAttribute('stroke', `url(#${gradId})`);
+    pathEl.classList.toggle('yz-q-critical', pct < 10);
+  }
+
+  function formatHm(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function mountOrUpdateComposerRing(composer, quota) {
+    if (!composer || !composer.isConnected) return;
+    const rect = composer.getBoundingClientRect();
+    if (rect.width < 80 || rect.height < 30) return;
+    const w = Math.round(rect.width + 3);
+    const h = Math.round(rect.height + 3);
+
+    let svg = composer.querySelector(':scope > svg.yz-quota-ring');
+    let uid = svg ? svg.getAttribute('data-uid') : '';
+    if (!svg) {
+      uid = String(++quotaUidCounter);
+      const ns = 'http://www.w3.org/2000/svg';
+      svg = document.createElementNS(ns, 'svg');
+      svg.setAttribute('class', 'yz-quota-ring');
+      svg.setAttribute('data-uid', uid);
+      svg.setAttribute('aria-hidden', 'true');
+      svg.innerHTML =
+        `<defs>` +
+          `<linearGradient id="yz-q5-g-${uid}" x1="0%" y1="0%" x2="100%" y2="0%">` +
+            `<stop offset="0%" stop-color="var(--yz-q5-start)"/>` +
+            `<stop offset="52%" stop-color="var(--yz-q5-mid)"/>` +
+            `<stop offset="100%" stop-color="var(--yz-q5-end)"/>` +
+          `</linearGradient>` +
+          `<linearGradient id="yz-qw-g-${uid}" x1="0%" y1="0%" x2="100%" y2="0%">` +
+            `<stop offset="0%" stop-color="var(--yz-qw-start)"/>` +
+            `<stop offset="52%" stop-color="var(--yz-qw-mid)"/>` +
+            `<stop offset="100%" stop-color="var(--yz-qw-end)"/>` +
+          `</linearGradient>` +
+          `<linearGradient id="yz-qwarn-g-${uid}" x1="0%" y1="0%" x2="100%" y2="0%">` +
+            `<stop offset="0%" stop-color="var(--yz-q-warn-start)"/>` +
+            `<stop offset="100%" stop-color="var(--yz-q-warn-end)"/>` +
+          `</linearGradient>` +
+        `</defs>` +
+        `<path class="yz-q-track yz-q-track-5h"/>` +
+        `<path class="yz-q-track yz-q-track-wk"/>` +
+        `<path class="yz-q-fill yz-q-fill-5h"/>` +
+        `<path class="yz-q-fill yz-q-fill-wk"/>`;
+      composer.appendChild(svg);
+      if (window.__yz_quota_ro) {
+        try { window.__yz_quota_ro.observe(composer); } catch {}
+      }
+    }
+
+    const sizeKey = `${w}x${h}`;
+    if (svg.getAttribute('data-size') !== sizeKey) {
+      svg.setAttribute('data-size', sizeKey);
+      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      const { topD, botD } = buildDualArcPaths(w, h);
+      svg.querySelector('.yz-q-track-5h').setAttribute('d', topD);
+      svg.querySelector('.yz-q-fill-5h').setAttribute('d', topD);
+      svg.querySelector('.yz-q-track-wk').setAttribute('d', botD);
+      svg.querySelector('.yz-q-fill-wk').setAttribute('d', botD);
+    }
+
+    const g5 = quota.pct5h < 20 ? `yz-qwarn-g-${uid}` : `yz-q5-g-${uid}`;
+    const gw = quota.pctWeekly < 20 ? `yz-qwarn-g-${uid}` : `yz-qw-g-${uid}`;
+    applyArcStroke(svg.querySelector('.yz-q-fill-5h'), quota.pct5h, g5);
+    applyArcStroke(svg.querySelector('.yz-q-fill-wk'), quota.pctWeekly, gw);
+
+    let tip = composer.querySelector(':scope > .yz-quota-tip');
+    if (!tip) {
+      tip = document.createElement('div');
+      tip.className = 'yz-quota-tip';
+      composer.appendChild(tip);
+    }
+    const srcText = quota.mode === 'calibrated' && quota.capturedAt
+      ? `${formatHm(quota.capturedAt)} 已校准`
+      : '本地估算';
+    const d5Cls = quota.pct5h < 20 ? 'yz-qt-dot yz-qt-dot-warn' : 'yz-qt-dot yz-qt-dot-5h';
+    const dwCls = quota.pctWeekly < 20 ? 'yz-qt-dot yz-qt-dot-warn' : 'yz-qt-dot yz-qt-dot-wk';
+    const nextHtml =
+      `<span class="yz-qt-item"><i class="${d5Cls}"></i>5h ${quota.pct5h}%</span>` +
+      `<span class="yz-qt-item"><i class="${dwCls}"></i>周 ${quota.pctWeekly}%</span>` +
+      `<span class="yz-qt-src">${srcText}</span>`;
+    if (tip.getAttribute('data-sig') !== nextHtml) {
+      tip.setAttribute('data-sig', nextHtml);
+      tip.innerHTML = nextHtml;
+    }
+  }
+
+  function updateAllQuotaRings() {
+    if (FEATURES.quotaRing === false) return;
+    root.setAttribute('data-yz-quota-ring', 'on');
+    const quota = computeQuotaDisplay();
+    window.__yz_quota_state = quota;
+    const composers = document.querySelectorAll('.surface-composer.bg-card-border');
+    for (let i = 0; i < composers.length; i++) {
+      mountOrUpdateComposerRing(composers[i], quota);
+    }
+  }
+
+  window.__yz_refresh_quota_ring = updateAllQuotaRings;
+  window.__yz_passive_capture_quota = passiveCaptureOfficialQuota;
+
+  function setupComposerQuotaRings() {
+    if (FEATURES.quotaRing === false) {
+      root.removeAttribute('data-yz-quota-ring');
+      document.querySelectorAll('.yz-quota-ring, .yz-quota-tip').forEach((n) => n.remove());
+      return;
+    }
+    root.setAttribute('data-yz-quota-ring', 'on');
+    if (typeof ResizeObserver === 'function') {
+      window.__yz_quota_ro = new ResizeObserver(() => {
+        updateAllQuotaRings();
+      });
+    }
+    updateAllQuotaRings();
+    if (!window.__yz_token_stats && typeof window.__yzMetricsQuery === 'function') {
+      try {
+        window.__yzMetricsQuery(JSON.stringify({ reqId: ++reqCounter, cascadeId: getActiveCascadeId(), wantDaily: true }));
+      } catch {}
+    }
+
+    let qTimer = null;
+    const pendingNodes = new Set();
+    const flushQuotaScan = () => {
+      qTimer = null;
+      let captured = false;
+      pendingNodes.forEach((n) => {
+        if (n && n.isConnected && passiveCaptureOfficialQuota(n)) captured = true;
+      });
+      pendingNodes.clear();
+      if (captured || document.querySelector('.surface-composer.bg-card-border:not(:has(> .yz-quota-ring))')) {
+        updateAllQuotaRings();
+      }
+    };
+    window.__yz_quota_observer = new MutationObserver((muts) => {
+      for (let i = 0; i < muts.length; i++) {
+        const added = muts[i].addedNodes;
+        for (let j = 0; j < added.length; j++) {
+          const node = added[j];
+          if (node && node.nodeType === 1) {
+            if (node.closest && (node.closest('.yz-quota-ring') || node.closest('.yz-quota-tip'))) continue;
+            pendingNodes.add(node);
+          }
+        }
+      }
+      if (pendingNodes.size > 0 && !qTimer) {
+        qTimer = setTimeout(flushQuotaScan, 350);
+      }
+    });
+    if (document.body) {
+      window.__yz_quota_observer.observe(document.body, { childList: true, subtree: true });
+    }
+    window.__yz_quota_timer = setInterval(updateAllQuotaRings, 30000);
+  }
+
+  // --------------------------------------------------------------------------
   // 4. 独立原创汉化引擎（WeakMap 可逆还原 + 严密隔离正文/代码/公式 + 零闪烁调度）
   // --------------------------------------------------------------------------
   const exactMap = Object.create(null);
@@ -3073,6 +3479,7 @@
   renderMetricsPill();
   requestMetricsUpdate();
   setupEffortSliderEnhancer();
+  setupComposerQuotaRings();
 
   window.__yz_toolbar_timer = setInterval(ensureToolbar, 2000);
   window.__yz_metrics_timer = setInterval(requestMetricsUpdate, 2500);
@@ -3175,6 +3582,8 @@
     toolbarMounted: !!document.getElementById('yz-study-toolbar'),
     pillMounted: !!document.getElementById('yz-metrics-pill'),
     pillText: document.getElementById('yz-metrics-pill')?.textContent || '',
+    quotaRingMounted: !!document.querySelector('.yz-quota-ring'),
+    quotaState: window.__yz_quota_state || null,
     i18nStatus,
     dictCount
   });

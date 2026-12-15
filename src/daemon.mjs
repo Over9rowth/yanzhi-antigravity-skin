@@ -204,6 +204,8 @@ function extractDbDailyTokens(dbPath, fallbackTs) {
   let db = null;
   const perDay = Object.create(null);
   const perDayModels = Object.create(null);
+  const recentEvents = [];
+  const cutoff8d = Date.now() - 8 * 86400 * 1000;
   try {
     db = new DatabaseSync(dbPath, { readOnly: true });
     const stepTsMap = new Map();
@@ -253,8 +255,15 @@ function extractDbDailyTokens(dbPath, fallbackTs) {
       mRec[1] += parsed.inputCached;
       mRec[2] += parsed.outputTokens;
       mRec[3] += 1;
+
+      if (ts >= cutoff8d) {
+        const isGemini = !/(claude|anthropic|gpt|openai|\bo1\b|\bo3\b)/i.test(modelKey);
+        const netTokens = parsed.inputUncached + parsed.outputTokens;
+        const totalTokens = netTokens + parsed.inputCached;
+        recentEvents.push([Math.trunc(ts / 1000), netTokens, totalTokens, isGemini ? 1 : 0]);
+      }
     }
-    return { days: perDay, models: perDayModels };
+    return { days: perDay, models: perDayModels, events: recentEvents };
   } catch {
     return null;
   } finally {
@@ -277,7 +286,7 @@ function queryDailyTokenStats(forceRefresh = false) {
 
   if (!dailyTokenCache) {
     const raw = readJsonSafe(TOKEN_CACHE_PATH, null);
-    dailyTokenCache = raw && raw.v === 2 && typeof raw.files === 'object' ? raw : { v: 2, files: {} };
+    dailyTokenCache = raw && raw.v === 3 && typeof raw.files === 'object' ? raw : { v: 3, files: {} };
   }
 
   const convDir = path.join(os.homedir(), '.gemini', 'antigravity', 'conversations');
@@ -314,7 +323,7 @@ function queryDailyTokenStats(forceRefresh = false) {
 
     const extracted = extractDbDailyTokens(fp, st.mtimeMs);
     if (extracted) {
-      dailyTokenCache.files[file] = { sig, days: extracted.days, models: extracted.models };
+      dailyTokenCache.files[file] = { sig, days: extracted.days, models: extracted.models, events: extracted.events };
       cacheDirty = true;
     }
   }
@@ -330,8 +339,52 @@ function queryDailyTokenStats(forceRefresh = false) {
   let grandTotal = 0;
   let totalCalls = 0;
 
+  const cutoff5hSec = Math.trunc((now - 5 * 3600 * 1000) / 1000);
+  const cutoff7dSec = Math.trunc((now - 7 * 86400 * 1000) / 1000);
+  const rolling = {
+    nowMs: now,
+    gemini5hNet: 0,
+    gemini5hTotal: 0,
+    gemini5hCalls: 0,
+    gemini7dNet: 0,
+    gemini7dTotal: 0,
+    gemini7dCalls: 0,
+    all5hNet: 0,
+    all7dNet: 0,
+    oldest5hGeminiTsMs: 0
+  };
+
   for (const entry of Object.values(dailyTokenCache.files)) {
     if (!entry || !entry.days) continue;
+    if (Array.isArray(entry.events)) {
+      for (const ev of entry.events) {
+        if (!Array.isArray(ev) || ev.length < 4) continue;
+        const tsSec = Number(ev[0]) || 0;
+        const net = Number(ev[1]) || 0;
+        const tot = Number(ev[2]) || 0;
+        const isGem = Number(ev[3]) === 1;
+        if (tsSec >= cutoff7dSec) {
+          rolling.all7dNet += net;
+          if (isGem) {
+            rolling.gemini7dNet += net;
+            rolling.gemini7dTotal += tot;
+            rolling.gemini7dCalls += 1;
+          }
+        }
+        if (tsSec >= cutoff5hSec) {
+          rolling.all5hNet += net;
+          if (isGem) {
+            rolling.gemini5hNet += net;
+            rolling.gemini5hTotal += tot;
+            rolling.gemini5hCalls += 1;
+            const tsMs = tsSec * 1000;
+            if (!rolling.oldest5hGeminiTsMs || tsMs < rolling.oldest5hGeminiTsMs) {
+              rolling.oldest5hGeminiTsMs = tsMs;
+            }
+          }
+        }
+      }
+    }
     for (const [dateStr, arr] of Object.entries(entry.days)) {
       if (!Array.isArray(arr) || arr.length < 6) continue;
       if (!totalsByDay[dateStr]) totalsByDay[dateStr] = [0, 0, 0, 0, 0, 0];
@@ -382,9 +435,9 @@ function queryDailyTokenStats(forceRefresh = false) {
   }
 
   const today = formatLocalDate(now);
-  const sig = `${today}|v2|${recentDates.length}|${grandTotal}|${totalCalls}`;
+  const sig = `${today}|v3|${recentDates.length}|${grandTotal}|${totalCalls}|${rolling.gemini5hCalls}|${rolling.gemini5hNet}|${rolling.gemini7dNet}`;
   cachedTokenSig = sig;
-  cachedTokenStats = { today, grandTotal, totalCalls, days, dayModels };
+  cachedTokenStats = { today, grandTotal, totalCalls, days, dayModels, rolling };
   return { stats: cachedTokenStats, sig };
 }
 

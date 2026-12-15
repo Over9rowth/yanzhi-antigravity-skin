@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.4",
-  "releasedAt": "2026-12-15T11:47:16.934Z",
+  "version": "1.2.5",
+  "releasedAt": "2026-12-15T12:02:52.361Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "移除无用的 SessionStart 新对话检查钩子（零对话上下文占用），安装、更新与守护启动时自动清理历史残留钩子",
+  "notes": "新增输入框上下双弧 Gemini 5h/周剩余额度仪（零请求被动读屏校准 + 本地 SQLite 滚动估算，双主题自适应与低额预警）",
   "files": {
     "cli.mjs": {
       "sha256": "1054308d8e5ec439768dc8d99a2549b0843258330fcc3d8f7bd1da8763da703f",
       "bytes": 23765
     },
     "config.json": {
-      "sha256": "568e0f153c1ff2eb701aaa2602d641f63b63fa4d59fea666d47f27cafcbea48c",
-      "bytes": 266
+      "sha256": "6910018a31fdfc1152cc2c8974b09f2cebb58e803337015b0f6e9f13c1531a42",
+      "bytes": 352
     },
     "src/daemon.mjs": {
-      "sha256": "1c7d9f36aae27858c0e4f1cb32017ad00744a691dd854d3f7f41edb90b1d21f1",
-      "bytes": 22995
+      "sha256": "9393d127903ac7647524954a08f647511d39f3db6da64652a622e6bad4966816",
+      "bytes": 24891
     },
     "src/updater.mjs": {
       "sha256": "9a3e8ea558ad13ba683d87abddd7d1cf7d8544b44983445d2e0ee18cf598306e",
       "bytes": 11887
     },
     "src/runtime.js": {
-      "sha256": "6c850bec2c4c4ce4410d6d66257484a29ba5bb904d4b09945231efb02fbbce81",
-      "bytes": 119687
+      "sha256": "6453150382935c32155aae55a5472ceba2c42b0530b3980267e0e2150552905e",
+      "bytes": 136049
     },
     "src/theme.css": {
-      "sha256": "78413d0b1bdab6cb24ce818a55d13e6e246de823b842af2b10e573515e55a3d4",
-      "bytes": 45451
+      "sha256": "b3182e572dc6ec5d596144f40fbeee28bb11809ff86a5a6c1921d4376ba2f00d",
+      "bytes": 49723
     },
     "src/i18n.json": {
       "sha256": "5ff475783aa69d4e8b4de7a03086ff4f10c88c6924ef6cc2f9d3f8615c3c1d4d",
