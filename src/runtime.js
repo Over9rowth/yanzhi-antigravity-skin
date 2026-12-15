@@ -3288,8 +3288,8 @@
     { re: /^(.+)\s+Weekly Limit$/i, fn: (m) => `${m[1]} 每周额度` },
     { re: /^(\d{1,3})%\s+used$/i, fn: (m) => `已用 ${m[1]}%` },
     { re: /^(\d{1,3})%\s+left$/i, fn: (m) => `剩余 ${m[1]}%` },
-    { re: /^([\d.]+[KMB]?)\s+of\s+([\d.]+[KMB]?)\s+tokens$/i, fn: (m) => `${m[1]} / ${m[2]} Tokens` },
-    { re: /^Resets?\s+in\s+(.+)$/i, fn: (m) => `重置于 ${fmtDurZh(m[1])} 后` },
+    { re: /^([\d.]+[KMB]?)\s+of\s+([\d.]+[KMB]?)\s+tokens$/i, fn: (m) => `${m[1]} / ${m[2]}` },
+    { re: /^Resets?\s+in\s+(.+)$/i, fn: (m) => `重置于 ${fmtDurZh(m[1]).replace(/\s+/g, '')}` },
     { re: /^Context window\s+(\d{1,3})%\s+full$/i, attrOnly: true, fn: (m) => `上下文窗口已用 ${m[1]}%` }
   ];
 
