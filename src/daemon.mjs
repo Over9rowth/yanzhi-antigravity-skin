@@ -665,6 +665,16 @@ process.on('exit', removePid);
 process.on('SIGINT', () => process.exit(0));
 process.on('SIGTERM', () => process.exit(0));
 
+function cleanupLegacySessionHook() {
+  try {
+    const hookDir = path.join(os.homedir(), '.gemini', 'config', 'plugins', 'yanzhi-skin-hook');
+    if (fs.existsSync(hookDir)) {
+      fs.rmSync(hookDir, { recursive: true, force: true });
+    }
+  } catch {}
+}
+
+cleanupLegacySessionHook();
 await syncOnce(true);
 setInterval(() => {
   syncOnce(false).catch(() => {});
