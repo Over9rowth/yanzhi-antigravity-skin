@@ -112,6 +112,10 @@
       try { window.__yz_quota_observer.disconnect(); } catch {}
       window.__yz_quota_observer = null;
     }
+    if (window.__yz_quota_ro) {
+      try { window.__yz_quota_ro.disconnect(); } catch {}
+      window.__yz_quota_ro = null;
+    }
     if (window.__yz_quota_timer) {
       try { clearInterval(window.__yz_quota_timer); } catch {}
       window.__yz_quota_timer = null;
@@ -2773,7 +2777,7 @@
   // --------------------------------------------------------------------------
   // 3.5 输入框原生圆角丝绸双弧 Gemini 额度仪（A 被动读屏校准 + B 本地 SQLite 滚动跟进）
   // --------------------------------------------------------------------------
-  const QUOTA_ANCHOR_KEY = 'yz_gemini_quota_anchor_v1';
+  const QUOTA_ANCHOR_KEY = 'yz_gemini_quota_anchor_v2';
   const QUOTA_5H_MS = 5 * 3600 * 1000;
   const QUOTA_7D_MS = 7 * 86400 * 1000;
 
@@ -2838,25 +2842,41 @@
 
   function isExcludedQuotaNode(el) {
     if (!el || !el.closest) return false;
+    if (typeof isExcluded === 'function' && isExcluded(el)) return true;
     return !!el.closest(
-      '.surface-composer, .yz-quota-ring, .yz-quota-tip, #yz-token-modal, [class*="prose"], [data-testid*="message"], [data-testid*="turn"], pre, code'
+      '.surface-composer, .yz-quota-ring, .yz-quota-tip, #yz-token-modal, #yz-study-toolbar, [class*="prose"], [data-testid*="message"], [data-testid*="turn"], pre, code'
     );
+  }
+
+  function isOfficialQuotaContainer(el) {
+    if (!el || !el.closest) return false;
+    if (el.closest('[data-base-ui-portal], [role="dialog"], [role="menu"], [data-modal-shell]')) {
+      return true;
+    }
+    let cur = el;
+    for (let i = 0; i < 8 && cur && cur !== document.body; i++) {
+      const t = (cur.textContent || '').trim();
+      if (t.length < 3000 && /(?:Models\s*&\s*Usage|模型与用量|Model\s*Quota|模型配额)/i.test(t)) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
   }
 
   function findQuotaBlock(labelEl) {
     let cur = labelEl;
-    let fallback = null;
-    for (let i = 0; i < 5 && cur && cur !== document.body; i++) {
+    for (let i = 0; i < 4 && cur && cur !== document.body; i++) {
       const txt = (cur.textContent || '').trim();
-      if (/%/.test(txt) && txt.length < 260) {
-        const has5h = /five[\s-]*hour|5[\s-]*(?:hour|hr|h\b)|5\s*小时|五小时/i.test(txt);
-        const hasWk = /weekly|每周|周额度/i.test(txt);
+      const hasVal = /%/.test(txt) || !!(cur.querySelector && cur.querySelector('[role="progressbar"][aria-valuenow]'));
+      if (hasVal && txt.length < 220) {
+        const has5h = /(?:five[\s-]*hour|5[\s-]*(?:hour|hr))[\s\w-]*limit|5\s*小时剩余额度|5\s*小时额度/i.test(txt);
+        const hasWk = /weekly[\s\w-]*limit|每周剩余额度|每周额度/i.test(txt);
         if (!(has5h && hasWk)) return cur;
-        if (!fallback) fallback = cur;
       }
       cur = cur.parentElement;
     }
-    return fallback || labelEl.parentElement || labelEl;
+    return null;
   }
 
   function getContextText(el) {
@@ -2880,10 +2900,12 @@
       if (isExcludedQuotaNode(el) || el.children.length > 4) continue;
       const txt = (el.textContent || '').trim();
       if (!txt || txt.length > 90) continue;
-      const is5h = /five[\s-]*hour|5[\s-]*(?:hour|hr|h\b)|5\s*小时|五小时/i.test(txt);
-      const isWk = /weekly|每周|周额度/i.test(txt);
+      const is5h = /(?:five[\s-]*hour|5[\s-]*(?:hour|hr))[\s\w-]*limit|5\s*小时剩余额度|5\s*小时额度/i.test(txt);
+      const isWk = /weekly[\s\w-]*limit|每周剩余额度|每周额度/i.test(txt);
       if (!is5h && !isWk) continue;
+      if (!isOfficialQuotaContainer(el)) continue;
       const blk = findQuotaBlock(el);
+      if (!blk) continue;
       const blkTxt = (blk.textContent || '').trim();
       const pct = extractPercentFromBlock(blkTxt, blk);
       if (pct == null) continue;
@@ -3041,6 +3063,7 @@
 
   function setupComposerQuotaRings() {
     document.querySelectorAll('svg.yz-quota-ring').forEach((n) => n.remove());
+    try { localStorage.removeItem('yz_gemini_quota_anchor_v1'); } catch {}
     if (FEATURES.quotaRing === false) {
       root.removeAttribute('data-yz-quota-ring');
       root.removeAttribute('data-yz-q5-warn');

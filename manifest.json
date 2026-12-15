@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.6",
-  "releasedAt": "2026-12-15T12:11:39.315Z",
+  "version": "1.2.7",
+  "releasedAt": "2026-12-15T12:18:45.656Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "重构输入框双弧额度仪为纯 CSS 原生圆角丝绸光带（0px 像素级对齐、柔和羽化渐隐、解耦 5h/周独立校准并排除对话正文误捕获）",
+  "notes": "修复热更新残留 ResizeObserver 导致输入框黑块 bug、严格隔离官方额度面板防误捕获串台，并将下弧周额度升级为星云紫粉丝绸渐变",
   "files": {
     "cli.mjs": {
       "sha256": "1054308d8e5ec439768dc8d99a2549b0843258330fcc3d8f7bd1da8763da703f",
@@ -24,12 +24,12 @@
       "bytes": 11887
     },
     "src/runtime.js": {
-      "sha256": "65830575f2d7ebb08e33ca79dd12ad6eff521370023ec64b21f3fc59ef70e1a4",
-      "bytes": 133058
+      "sha256": "0b5e151302d8d29ebd4b4a20315c908d5633c25cac953a398defa884812069e0",
+      "bytes": 134101
     },
     "src/theme.css": {
-      "sha256": "67e682ef982e26c3608339c88b974340faecb3dc21457e2dca1e8c2124030728",
-      "bytes": 51285
+      "sha256": "25b3f7e7ce720f2a82350d626fb45a949489bd876d6d775c08aeaf2f31bd0668",
+      "bytes": 51287
     },
     "src/i18n.json": {
       "sha256": "5ff475783aa69d4e8b4de7a03086ff4f10c88c6924ef6cc2f9d3f8615c3c1d4d",

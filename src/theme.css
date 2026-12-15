@@ -96,12 +96,12 @@ html[data-yz-mode="light"] {
   --yz-heat-4: color-mix(in srgb, var(--yz-accent) 86%, #0D1C14);
   --yz-heat-cell-border: rgba(42, 48, 40, 0.11);
   --yz-heat-selected: var(--yz-warn);
-  --yz-q5-start: rgba(47, 143, 109, 0.86);
-  --yz-q5-mid: rgba(44, 155, 142, 0.82);
-  --yz-q5-end: rgba(56, 163, 184, 0.78);
-  --yz-qw-start: rgba(123, 88, 196, 0.84);
-  --yz-qw-mid: rgba(163, 104, 184, 0.78);
-  --yz-qw-end: rgba(201, 134, 60, 0.78);
+  --yz-q5-start: rgba(47, 143, 109, 0.82);
+  --yz-q5-mid: rgba(44, 155, 142, 0.80);
+  --yz-q5-end: rgba(56, 163, 184, 0.82);
+  --yz-qw-start: rgba(92, 108, 214, 0.80);
+  --yz-qw-mid: rgba(142, 106, 206, 0.78);
+  --yz-qw-end: rgba(188, 132, 198, 0.74);
   --yz-q-warn-start: rgba(217, 119, 6, 0.86);
   --yz-q-warn-end: rgba(220, 38, 38, 0.84);
   --yz-q-tip-bg: rgba(251, 249, 244, 0.94);
@@ -182,12 +182,12 @@ html:not([data-yz-mode="light"]):has(body.theme-dark) {
   --yz-heat-4: color-mix(in srgb, var(--yz-accent) 92%, #D7F2E2);
   --yz-heat-cell-border: rgba(221, 217, 206, 0.11);
   --yz-heat-selected: var(--yz-warn);
-  --yz-q5-start: rgba(74, 222, 176, 0.86);
+  --yz-q5-start: rgba(74, 222, 176, 0.84);
   --yz-q5-mid: rgba(56, 189, 248, 0.82);
-  --yz-q5-end: rgba(108, 196, 166, 0.80);
-  --yz-qw-start: rgba(167, 139, 250, 0.86);
-  --yz-qw-mid: rgba(192, 132, 252, 0.80);
-  --yz-qw-end: rgba(229, 169, 90, 0.78);
+  --yz-q5-end: rgba(108, 196, 166, 0.82);
+  --yz-qw-start: rgba(129, 140, 248, 0.82);
+  --yz-qw-mid: rgba(167, 139, 250, 0.80);
+  --yz-qw-end: rgba(216, 154, 224, 0.74);
   --yz-q-warn-start: rgba(251, 191, 36, 0.88);
   --yz-q-warn-end: rgba(248, 113, 113, 0.84);
   --yz-q-tip-bg: rgba(27, 29, 26, 0.92);
@@ -1687,7 +1687,7 @@ html[data-yz-quota-ring="on"] .surface-composer.bg-card-border::after {
   position: absolute !important;
   inset: -1px !important;
   border-radius: inherit !important;
-  padding: 1.5px !important;
+  padding: 1.6px !important;
   -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0) !important;
   -webkit-mask-composite: xor !important;
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0) !important;
@@ -1712,7 +1712,7 @@ html[data-yz-quota-ring="on"] .surface-composer.bg-card-border::before {
     var(--yz-q5-start) 0%,
     var(--yz-q5-mid) calc(var(--yz-q5-pct) * 0.55),
     var(--yz-q5-end) var(--yz-q5-pct),
-    transparent calc(var(--yz-q5-pct) + 5%)
+    transparent calc(var(--yz-q5-pct) + 8%)
   ) !important;
 }
 
@@ -1723,7 +1723,7 @@ html[data-yz-quota-ring="on"] .surface-composer.bg-card-border::after {
     var(--yz-qw-start) 0%,
     var(--yz-qw-mid) calc(var(--yz-qw-pct) * 0.55),
     var(--yz-qw-end) var(--yz-qw-pct),
-    transparent calc(var(--yz-qw-pct) + 5%)
+    transparent calc(var(--yz-qw-pct) + 8%)
   ) !important;
 }
 
