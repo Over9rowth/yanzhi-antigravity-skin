@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.5",
-  "releasedAt": "2026-12-15T12:02:52.361Z",
+  "version": "1.2.6",
+  "releasedAt": "2026-12-15T12:11:39.315Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "新增输入框上下双弧 Gemini 5h/周剩余额度仪（零请求被动读屏校准 + 本地 SQLite 滚动估算，双主题自适应与低额预警）",
+  "notes": "重构输入框双弧额度仪为纯 CSS 原生圆角丝绸光带（0px 像素级对齐、柔和羽化渐隐、解耦 5h/周独立校准并排除对话正文误捕获）",
   "files": {
     "cli.mjs": {
       "sha256": "1054308d8e5ec439768dc8d99a2549b0843258330fcc3d8f7bd1da8763da703f",
       "bytes": 23765
     },
     "config.json": {
-      "sha256": "6910018a31fdfc1152cc2c8974b09f2cebb58e803337015b0f6e9f13c1531a42",
+      "sha256": "2d69dabf254f93b53d04cd7aed772147ed9d89f5bb961c72e5adaea0734a9d10",
       "bytes": 352
     },
     "src/daemon.mjs": {
@@ -24,12 +24,12 @@
       "bytes": 11887
     },
     "src/runtime.js": {
-      "sha256": "6453150382935c32155aae55a5472ceba2c42b0530b3980267e0e2150552905e",
-      "bytes": 136049
+      "sha256": "65830575f2d7ebb08e33ca79dd12ad6eff521370023ec64b21f3fc59ef70e1a4",
+      "bytes": 133058
     },
     "src/theme.css": {
-      "sha256": "b3182e572dc6ec5d596144f40fbeee28bb11809ff86a5a6c1921d4376ba2f00d",
-      "bytes": 49723
+      "sha256": "67e682ef982e26c3608339c88b974340faecb3dc21457e2dca1e8c2124030728",
+      "bytes": 51285
     },
     "src/i18n.json": {
       "sha256": "5ff475783aa69d4e8b4de7a03086ff4f10c88c6924ef6cc2f9d3f8615c3c1d4d",

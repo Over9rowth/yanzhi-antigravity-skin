@@ -112,10 +112,6 @@
       try { window.__yz_quota_observer.disconnect(); } catch {}
       window.__yz_quota_observer = null;
     }
-    if (window.__yz_quota_ro) {
-      try { window.__yz_quota_ro.disconnect(); } catch {}
-      window.__yz_quota_ro = null;
-    }
     if (window.__yz_quota_timer) {
       try { clearInterval(window.__yz_quota_timer); } catch {}
       window.__yz_quota_timer = null;
@@ -2775,12 +2771,11 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3.5 输入框上下双弧 Gemini 额度仪（A 被动读屏校准 + B 本地 SQLite 滚动跟进）
+  // 3.5 输入框原生圆角丝绸双弧 Gemini 额度仪（A 被动读屏校准 + B 本地 SQLite 滚动跟进）
   // --------------------------------------------------------------------------
   const QUOTA_ANCHOR_KEY = 'yz_gemini_quota_anchor_v1';
   const QUOTA_5H_MS = 5 * 3600 * 1000;
   const QUOTA_7D_MS = 7 * 86400 * 1000;
-  let quotaUidCounter = 0;
 
   function readQuotaAnchor() {
     try {
@@ -2841,14 +2836,27 @@
     return null;
   }
 
+  function isExcludedQuotaNode(el) {
+    if (!el || !el.closest) return false;
+    return !!el.closest(
+      '.surface-composer, .yz-quota-ring, .yz-quota-tip, #yz-token-modal, [class*="prose"], [data-testid*="message"], [data-testid*="turn"], pre, code'
+    );
+  }
+
   function findQuotaBlock(labelEl) {
     let cur = labelEl;
+    let fallback = null;
     for (let i = 0; i < 5 && cur && cur !== document.body; i++) {
       const txt = (cur.textContent || '').trim();
-      if (/%/.test(txt) && txt.length < 240) return cur;
+      if (/%/.test(txt) && txt.length < 260) {
+        const has5h = /five[\s-]*hour|5[\s-]*(?:hour|hr|h\b)|5\s*小时|五小时/i.test(txt);
+        const hasWk = /weekly|每周|周额度/i.test(txt);
+        if (!(has5h && hasWk)) return cur;
+        if (!fallback) fallback = cur;
+      }
       cur = cur.parentElement;
     }
-    return labelEl.parentElement || labelEl;
+    return fallback || labelEl.parentElement || labelEl;
   }
 
   function getContextText(el) {
@@ -2862,22 +2870,18 @@
   }
 
   function passiveCaptureOfficialQuota(rootEl) {
-    if (!rootEl || !rootEl.querySelectorAll) return false;
-    if (rootEl.closest && (rootEl.closest('.yz-quota-ring') || rootEl.closest('.yz-quota-tip') || rootEl.closest('#yz-token-modal'))) {
-      return false;
-    }
+    if (!rootEl || !rootEl.querySelectorAll || isExcludedQuotaNode(rootEl)) return false;
     const candidates = rootEl.querySelectorAll('div, span, p, section');
     const found5h = [];
     const foundWk = [];
     const limit = Math.min(candidates.length, 600);
     for (let i = 0; i < limit; i++) {
       const el = candidates[i];
-      if (el.closest && (el.closest('.yz-quota-ring') || el.closest('.yz-quota-tip') || el.closest('#yz-token-modal'))) continue;
-      if (el.children.length > 4) continue;
+      if (isExcludedQuotaNode(el) || el.children.length > 4) continue;
       const txt = (el.textContent || '').trim();
       if (!txt || txt.length > 90) continue;
-      const is5h = /five[\s-]*hour|5[\s-]*hour|5\s*小时/i.test(txt);
-      const isWk = /weekly|每周|7\s*天/i.test(txt);
+      const is5h = /five[\s-]*hour|5[\s-]*(?:hour|hr|h\b)|5\s*小时|五小时/i.test(txt);
+      const isWk = /weekly|每周|周额度/i.test(txt);
       if (!is5h && !isWk) continue;
       const blk = findQuotaBlock(el);
       const blkTxt = (blk.textContent || '').trim();
@@ -2898,13 +2902,17 @@
     const prev = readQuotaAnchor() || {};
     const rolling = (window.__yz_token_stats && window.__yz_token_stats.rolling) || {};
     const now = Date.now();
+    const hasNew5h = !!found5h[0];
+    const hasNewWk = !!foundWk[0];
     const next = {
-      pct5h: found5h[0] ? found5h[0].pct : prev.pct5h,
-      reset5hAt: found5h[0] && found5h[0].resetAt ? found5h[0].resetAt : (prev.reset5hAt || 0),
-      pctWeekly: foundWk[0] ? foundWk[0].pct : prev.pctWeekly,
-      resetWeeklyAt: foundWk[0] && foundWk[0].resetAt ? foundWk[0].resetAt : (prev.resetWeeklyAt || 0),
-      base5hNet: Number(rolling.gemini5hNet) || 0,
-      base7dNet: Number(rolling.gemini7dNet) || 0,
+      pct5h: hasNew5h ? found5h[0].pct : prev.pct5h,
+      reset5hAt: hasNew5h && found5h[0].resetAt ? found5h[0].resetAt : (prev.reset5hAt || 0),
+      base5hNet: hasNew5h ? (Number(rolling.gemini5hNet) || 0) : (Number(prev.base5hNet) || 0),
+      captured5hAt: hasNew5h ? now : (Number(prev.captured5hAt) || Number(prev.capturedAt) || 0),
+      pctWeekly: hasNewWk ? foundWk[0].pct : prev.pctWeekly,
+      resetWeeklyAt: hasNewWk && foundWk[0].resetAt ? foundWk[0].resetAt : (prev.resetWeeklyAt || 0),
+      base7dNet: hasNewWk ? (Number(rolling.gemini7dNet) || 0) : (Number(prev.base7dNet) || 0),
+      capturedWeeklyAt: hasNewWk ? now : (Number(prev.capturedWeeklyAt) || Number(prev.capturedAt) || 0),
       capturedAt: now
     };
     const changed =
@@ -2921,97 +2929,59 @@
 
   function computeQuotaDisplay() {
     const now = Date.now();
-    const budget5h = Math.max(200000, Number(CFG.quota5hNetBudget) || 4000000);
-    const budget7d = Math.max(1000000, Number(CFG.quota7dNetBudget) || 20000000);
+    const budget5h = Math.max(200000, Number(CFG.quota5hNetBudget) || 6000000);
+    const budget7d = Math.max(1000000, Number(CFG.quota7dNetBudget) || 32000000);
     const rolling = (window.__yz_token_stats && window.__yz_token_stats.rolling) || {};
     const net5h = Number(rolling.gemini5hNet) || Number(rolling.all5hNet) || 0;
     const net7d = Number(rolling.gemini7dNet) || Number(rolling.all7dNet) || 0;
 
-    const anchor = readQuotaAnchor();
+    const anchor = readQuotaAnchor() || {};
+    const cap5hAt = Number(anchor.captured5hAt) || Number(anchor.capturedAt) || 0;
+    const capWkAt = Number(anchor.capturedWeeklyAt) || Number(anchor.capturedAt) || 0;
+
     let pct5h;
-    let pctWeekly;
-    let mode = 'local';
-    let capturedAt = 0;
-
-    if (anchor && typeof anchor.pct5h === 'number' && typeof anchor.pctWeekly === 'number') {
-      capturedAt = Number(anchor.capturedAt) || 0;
-      const anchorFresh5h = !(anchor.reset5hAt && now >= anchor.reset5hAt) && now - capturedAt < QUOTA_5H_MS;
-      const anchorFreshWk = !(anchor.resetWeeklyAt && now >= anchor.resetWeeklyAt) && now - capturedAt < QUOTA_7D_MS;
-
-      if (anchorFresh5h) {
+    let src5h = 'local';
+    if (typeof anchor.pct5h === 'number' && cap5hAt > 0) {
+      const fresh5h = !(anchor.reset5hAt && now >= anchor.reset5hAt) && now - cap5hAt < QUOTA_5H_MS;
+      if (fresh5h) {
         const delta5h = Math.max(0, net5h - (Number(anchor.base5hNet) || 0));
         pct5h = Math.max(0, Math.min(100, anchor.pct5h - (delta5h / budget5h) * 100));
-      } else {
-        pct5h = Math.max(0, Math.min(100, 100 - (net5h / budget5h) * 100));
+        src5h = 'calibrated';
       }
+    }
+    if (pct5h == null) {
+      pct5h = Math.max(0, Math.min(100, 100 - (net5h / budget5h) * 100));
+    }
 
-      if (anchorFreshWk) {
+    let pctWeekly;
+    let srcWeekly = 'local';
+    if (typeof anchor.pctWeekly === 'number' && capWkAt > 0) {
+      const freshWk = !(anchor.resetWeeklyAt && now >= anchor.resetWeeklyAt) && now - capWkAt < QUOTA_7D_MS;
+      if (freshWk) {
         const delta7d = Math.max(0, net7d - (Number(anchor.base7dNet) || 0));
         pctWeekly = Math.max(0, Math.min(100, anchor.pctWeekly - (delta7d / budget7d) * 100));
-      } else {
-        pctWeekly = Math.max(0, Math.min(100, 100 - (net7d / budget7d) * 100));
+        srcWeekly = 'calibrated';
       }
-
-      if (anchorFresh5h || anchorFreshWk) {
-        mode = 'calibrated';
-      }
-    } else {
-      pct5h = Math.max(0, Math.min(100, 100 - (net5h / budget5h) * 100));
+    }
+    if (pctWeekly == null) {
       pctWeekly = Math.max(0, Math.min(100, 100 - (net7d / budget7d) * 100));
     }
+
+    const capturedAt = Math.max(src5h === 'calibrated' ? cap5hAt : 0, srcWeekly === 'calibrated' ? capWkAt : 0);
+    const mode = src5h === 'calibrated' && srcWeekly === 'calibrated'
+      ? 'calibrated'
+      : (src5h === 'calibrated' || srcWeekly === 'calibrated' ? 'hybrid' : 'local');
 
     return {
       pct5h: Math.round(pct5h),
       pctWeekly: Math.round(pctWeekly),
+      src5h,
+      srcWeekly,
       mode,
       capturedAt,
       net5h,
       net7d
     };
-  }
-
-  function buildDualArcPaths(w, h) {
-    const pad = 1.5;
-    const x0 = pad;
-    const x1 = Math.max(pad + 20, w - pad);
-    const y0 = pad;
-    const y1 = Math.max(pad + 20, h - pad);
-    const r = Math.min(16, (x1 - x0) / 3, (y1 - y0) / 2 - 4);
-    const ym = (y0 + y1) / 2;
-    const gap = 3;
-    const topEndY = Math.max(y0 + r, ym - gap);
-    const botStartY = Math.min(y1 - r, ym + gap);
-
-    const topD = [
-      `M ${x0.toFixed(2)} ${topEndY.toFixed(2)}`,
-      `L ${x0.toFixed(2)} ${(y0 + r).toFixed(2)}`,
-      `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${(x0 + r).toFixed(2)} ${y0.toFixed(2)}`,
-      `L ${(x1 - r).toFixed(2)} ${y0.toFixed(2)}`,
-      `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 1 ${x1.toFixed(2)} ${(y0 + r).toFixed(2)}`,
-      `L ${x1.toFixed(2)} ${topEndY.toFixed(2)}`
-    ].join(' ');
-
-    const botD = [
-      `M ${x0.toFixed(2)} ${botStartY.toFixed(2)}`,
-      `L ${x0.toFixed(2)} ${(y1 - r).toFixed(2)}`,
-      `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 0 ${(x0 + r).toFixed(2)} ${y1.toFixed(2)}`,
-      `L ${(x1 - r).toFixed(2)} ${y1.toFixed(2)}`,
-      `A ${r.toFixed(2)} ${r.toFixed(2)} 0 0 0 ${x1.toFixed(2)} ${(y1 - r).toFixed(2)}`,
-      `L ${x1.toFixed(2)} ${botStartY.toFixed(2)}`
-    ].join(' ');
-
-    return { topD, botD };
-  }
-
-  function applyArcStroke(pathEl, pct, gradId) {
-    if (!pathEl) return;
-    const len = pathEl.getTotalLength();
-    if (!Number.isFinite(len) || len <= 0) return;
-    const ratio = Math.max(0, Math.min(1, pct / 100));
-    pathEl.style.strokeDasharray = `${len.toFixed(2)} ${len.toFixed(2)}`;
-    pathEl.style.strokeDashoffset = `${(len * (1 - ratio)).toFixed(2)}`;
-    pathEl.setAttribute('stroke', `url(#${gradId})`);
-    pathEl.classList.toggle('yz-q-critical', pct < 10);
   }
 
   function formatHm(ts) {
@@ -3020,65 +2990,8 @@
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
-  function mountOrUpdateComposerRing(composer, quota) {
+  function mountOrUpdateComposerTip(composer, quota) {
     if (!composer || !composer.isConnected) return;
-    const rect = composer.getBoundingClientRect();
-    if (rect.width < 80 || rect.height < 30) return;
-    const w = Math.round(rect.width + 3);
-    const h = Math.round(rect.height + 3);
-
-    let svg = composer.querySelector(':scope > svg.yz-quota-ring');
-    let uid = svg ? svg.getAttribute('data-uid') : '';
-    if (!svg) {
-      uid = String(++quotaUidCounter);
-      const ns = 'http://www.w3.org/2000/svg';
-      svg = document.createElementNS(ns, 'svg');
-      svg.setAttribute('class', 'yz-quota-ring');
-      svg.setAttribute('data-uid', uid);
-      svg.setAttribute('aria-hidden', 'true');
-      svg.innerHTML =
-        `<defs>` +
-          `<linearGradient id="yz-q5-g-${uid}" x1="0%" y1="0%" x2="100%" y2="0%">` +
-            `<stop offset="0%" stop-color="var(--yz-q5-start)"/>` +
-            `<stop offset="52%" stop-color="var(--yz-q5-mid)"/>` +
-            `<stop offset="100%" stop-color="var(--yz-q5-end)"/>` +
-          `</linearGradient>` +
-          `<linearGradient id="yz-qw-g-${uid}" x1="0%" y1="0%" x2="100%" y2="0%">` +
-            `<stop offset="0%" stop-color="var(--yz-qw-start)"/>` +
-            `<stop offset="52%" stop-color="var(--yz-qw-mid)"/>` +
-            `<stop offset="100%" stop-color="var(--yz-qw-end)"/>` +
-          `</linearGradient>` +
-          `<linearGradient id="yz-qwarn-g-${uid}" x1="0%" y1="0%" x2="100%" y2="0%">` +
-            `<stop offset="0%" stop-color="var(--yz-q-warn-start)"/>` +
-            `<stop offset="100%" stop-color="var(--yz-q-warn-end)"/>` +
-          `</linearGradient>` +
-        `</defs>` +
-        `<path class="yz-q-track yz-q-track-5h"/>` +
-        `<path class="yz-q-track yz-q-track-wk"/>` +
-        `<path class="yz-q-fill yz-q-fill-5h"/>` +
-        `<path class="yz-q-fill yz-q-fill-wk"/>`;
-      composer.appendChild(svg);
-      if (window.__yz_quota_ro) {
-        try { window.__yz_quota_ro.observe(composer); } catch {}
-      }
-    }
-
-    const sizeKey = `${w}x${h}`;
-    if (svg.getAttribute('data-size') !== sizeKey) {
-      svg.setAttribute('data-size', sizeKey);
-      svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
-      const { topD, botD } = buildDualArcPaths(w, h);
-      svg.querySelector('.yz-q-track-5h').setAttribute('d', topD);
-      svg.querySelector('.yz-q-fill-5h').setAttribute('d', topD);
-      svg.querySelector('.yz-q-track-wk').setAttribute('d', botD);
-      svg.querySelector('.yz-q-fill-wk').setAttribute('d', botD);
-    }
-
-    const g5 = quota.pct5h < 20 ? `yz-qwarn-g-${uid}` : `yz-q5-g-${uid}`;
-    const gw = quota.pctWeekly < 20 ? `yz-qwarn-g-${uid}` : `yz-qw-g-${uid}`;
-    applyArcStroke(svg.querySelector('.yz-q-fill-5h'), quota.pct5h, g5);
-    applyArcStroke(svg.querySelector('.yz-q-fill-wk'), quota.pctWeekly, gw);
-
     let tip = composer.querySelector(':scope > .yz-quota-tip');
     if (!tip) {
       tip = document.createElement('div');
@@ -3087,7 +3000,9 @@
     }
     const srcText = quota.mode === 'calibrated' && quota.capturedAt
       ? `${formatHm(quota.capturedAt)} 已校准`
-      : '本地估算';
+      : (quota.mode === 'hybrid' && quota.capturedAt
+        ? `${formatHm(quota.capturedAt)} 部分校准`
+        : '本地估算');
     const d5Cls = quota.pct5h < 20 ? 'yz-qt-dot yz-qt-dot-warn' : 'yz-qt-dot yz-qt-dot-5h';
     const dwCls = quota.pctWeekly < 20 ? 'yz-qt-dot yz-qt-dot-warn' : 'yz-qt-dot yz-qt-dot-wk';
     const nextHtml =
@@ -3102,12 +3017,22 @@
 
   function updateAllQuotaRings() {
     if (FEATURES.quotaRing === false) return;
+    const legacySvgs = document.querySelectorAll('svg.yz-quota-ring');
+    for (let i = 0; i < legacySvgs.length; i++) legacySvgs[i].remove();
+
     root.setAttribute('data-yz-quota-ring', 'on');
     const quota = computeQuotaDisplay();
     window.__yz_quota_state = quota;
+    root.style.setProperty('--yz-q5-pct', `${quota.pct5h}%`);
+    root.style.setProperty('--yz-qw-pct', `${quota.pctWeekly}%`);
+    if (quota.pct5h < 20) root.setAttribute('data-yz-q5-warn', 'true');
+    else root.removeAttribute('data-yz-q5-warn');
+    if (quota.pctWeekly < 20) root.setAttribute('data-yz-qw-warn', 'true');
+    else root.removeAttribute('data-yz-qw-warn');
+
     const composers = document.querySelectorAll('.surface-composer.bg-card-border');
     for (let i = 0; i < composers.length; i++) {
-      mountOrUpdateComposerRing(composers[i], quota);
+      mountOrUpdateComposerTip(composers[i], quota);
     }
   }
 
@@ -3115,17 +3040,15 @@
   window.__yz_passive_capture_quota = passiveCaptureOfficialQuota;
 
   function setupComposerQuotaRings() {
+    document.querySelectorAll('svg.yz-quota-ring').forEach((n) => n.remove());
     if (FEATURES.quotaRing === false) {
       root.removeAttribute('data-yz-quota-ring');
-      document.querySelectorAll('.yz-quota-ring, .yz-quota-tip').forEach((n) => n.remove());
+      root.removeAttribute('data-yz-q5-warn');
+      root.removeAttribute('data-yz-qw-warn');
+      document.querySelectorAll('.yz-quota-tip').forEach((n) => n.remove());
       return;
     }
     root.setAttribute('data-yz-quota-ring', 'on');
-    if (typeof ResizeObserver === 'function') {
-      window.__yz_quota_ro = new ResizeObserver(() => {
-        updateAllQuotaRings();
-      });
-    }
     updateAllQuotaRings();
     if (!window.__yz_token_stats && typeof window.__yzMetricsQuery === 'function') {
       try {
@@ -3142,7 +3065,7 @@
         if (n && n.isConnected && passiveCaptureOfficialQuota(n)) captured = true;
       });
       pendingNodes.clear();
-      if (captured || document.querySelector('.surface-composer.bg-card-border:not(:has(> .yz-quota-ring))')) {
+      if (captured || document.querySelector('.surface-composer.bg-card-border:not(:has(> .yz-quota-tip))')) {
         updateAllQuotaRings();
       }
     };
@@ -3152,7 +3075,7 @@
         for (let j = 0; j < added.length; j++) {
           const node = added[j];
           if (node && node.nodeType === 1) {
-            if (node.closest && (node.closest('.yz-quota-ring') || node.closest('.yz-quota-tip'))) continue;
+            if (isExcludedQuotaNode(node)) continue;
             pendingNodes.add(node);
           }
         }
@@ -3582,7 +3505,7 @@
     toolbarMounted: !!document.getElementById('yz-study-toolbar'),
     pillMounted: !!document.getElementById('yz-metrics-pill'),
     pillText: document.getElementById('yz-metrics-pill')?.textContent || '',
-    quotaRingMounted: !!document.querySelector('.yz-quota-ring'),
+    quotaRingMounted: root.getAttribute('data-yz-quota-ring') === 'on' && !!document.querySelector('.surface-composer.bg-card-border'),
     quotaState: window.__yz_quota_state || null,
     i18nStatus,
     dictCount
