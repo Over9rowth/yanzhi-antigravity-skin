@@ -11,7 +11,6 @@
   "features": {
     "theme": true,
     "metrics": true,
-    "i18n": true,
     "toolbar": true,
     "quotaRing": true
   }

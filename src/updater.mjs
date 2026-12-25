@@ -19,9 +19,10 @@ export const TRACKED_FILES = [
   'src/daemon.mjs',
   'src/updater.mjs',
   'src/runtime.js',
-  'src/theme.css',
-  'src/i18n.json'
+  'src/theme.css'
 ];
+
+const OBSOLETE_FILES = ['src/i18n.json'];
 
 const ALLOWED_SET = new Set(TRACKED_FILES);
 const DAEMON_RESTART_FILES = new Set(['src/daemon.mjs', 'src/updater.mjs']);
@@ -105,13 +106,15 @@ export function writeUpdateState(baseDir, patch) {
 export function mergeConfigPreservingUser(remoteDefaults, userConfig) {
   const base = remoteDefaults && typeof remoteDefaults === 'object' ? remoteDefaults : {};
   const user = userConfig && typeof userConfig === 'object' ? userConfig : {};
+  const features = {
+    ...(base.features || {}),
+    ...(user.features || {})
+  };
+  delete features.i18n;
   return {
     ...base,
     ...user,
-    features: {
-      ...(base.features || {}),
-      ...(user.features || {})
-    }
+    features
   };
 }
 
@@ -328,6 +331,15 @@ export async function checkAndApplyUpdate(installDir, {
         }
       }
       changedFiles.push(rel);
+    }
+
+    for (const rel of OBSOLETE_FILES) {
+      if (!remoteManifest.files[rel]) {
+        const obsoleteAbs = path.join(installDir, ...rel.split('/'));
+        try {
+          if (fs.existsSync(obsoleteAbs)) fs.unlinkSync(obsoleteAbs);
+        } catch {}
+      }
     }
 
     fs.writeFileSync(

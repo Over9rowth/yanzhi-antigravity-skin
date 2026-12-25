@@ -1935,6 +1935,7 @@ html[data-yz-mode="dark"] [data-popover-popup]:has([data-testid="model-quota-pan
   font-size: 18px !important;
   font-weight: 680 !important;
   letter-spacing: -0.025em !important;
+  white-space: nowrap !important;
   color: var(--yz-fg-strong) !important;
 }
 
@@ -1943,6 +1944,7 @@ html[data-yz-mode="dark"] [data-popover-popup]:has([data-testid="model-quota-pan
   font-variant-numeric: tabular-nums !important;
   font-size: 11.5px !important;
   font-weight: 500 !important;
+  white-space: nowrap !important;
   color: var(--yz-muted) !important;
   background: transparent !important;
   border: none !important;
@@ -2095,14 +2097,14 @@ html[data-yz-mode="dark"] [data-testid="context-usage-panel"] > dl > span:nth-of
   color: var(--yz-muted) !important;
 }
 
-[data-testid="model-quota-panel"] > div:nth-child(2) {
+[data-testid="model-quota-panel"] > div.overflow-y-auto {
   display: flex !important;
   flex-direction: column !important;
   gap: 11px !important;
   overflow-x: hidden !important;
 }
 
-[data-testid="model-quota-panel"] > div:nth-child(2) > div {
+[data-testid="model-quota-panel"] > div.overflow-y-auto > div {
   display: grid !important;
   grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   gap: 7px 8px !important;
@@ -2112,7 +2114,7 @@ html[data-yz-mode="dark"] [data-testid="context-usage-panel"] > dl > span:nth-of
   border: none !important;
 }
 
-[data-testid="model-quota-panel"] > div:nth-child(2) > div > :first-child:not(.grid) {
+[data-testid="model-quota-panel"] > div.overflow-y-auto > div > :first-child:not(.grid) {
   grid-column: 1 / -1 !important;
   padding: 0 1px 1px !important;
   font-size: 12px !important;

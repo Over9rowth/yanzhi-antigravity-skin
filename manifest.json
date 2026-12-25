@@ -1,39 +1,35 @@
 {
   "schemaVersion": 1,
   "name": "yanzhi-antigravity-skin",
-  "version": "1.2.12",
-  "releasedAt": "2026-12-15T12:54:02.924Z",
+  "version": "1.3.0",
+  "releasedAt": "2026-12-25T05:22:33.624Z",
   "repo": "Over9rowth/yanzhi-antigravity-skin",
   "branch": "main",
-  "notes": "feat: redesign context/quota popover into 3-col KPI + 2-col ring cards & fix scrollbar/colors",
+  "notes": "feat: remove custom i18n for official zh-CN UI, adapt effort slider/badges, quota capture, and CDP target filtering",
   "files": {
     "cli.mjs": {
-      "sha256": "1054308d8e5ec439768dc8d99a2549b0843258330fcc3d8f7bd1da8763da703f",
-      "bytes": 23765
+      "sha256": "8b7f6b20a55c11934d64fbb944337d0cd9e58e7ade9b7e0a5ba04a8bf906f8f1",
+      "bytes": 24900
     },
     "config.json": {
-      "sha256": "2d69dabf254f93b53d04cd7aed772147ed9d89f5bb961c72e5adaea0734a9d10",
-      "bytes": 352
+      "sha256": "ea9450051a29c1d9d70b5137670ce71d3da7a9bdb74f9656a8d30c60fdea8240",
+      "bytes": 334
     },
     "src/daemon.mjs": {
-      "sha256": "9393d127903ac7647524954a08f647511d39f3db6da64652a622e6bad4966816",
-      "bytes": 24891
+      "sha256": "f7cc40f9f94277cfd51e775469c8208c372088a9be8215e9bf23d2ce5e179131",
+      "bytes": 25167
     },
     "src/updater.mjs": {
-      "sha256": "9a3e8ea558ad13ba683d87abddd7d1cf7d8544b44983445d2e0ee18cf598306e",
-      "bytes": 11887
+      "sha256": "95452db745f83fce99991289394161d24011bcac45a577a38f6ac7b1a73ef82e",
+      "bytes": 12216
     },
     "src/runtime.js": {
-      "sha256": "8a9bc6621e699be5b2e5feaf7c2b141f81859307d8f7a8b6e9d7d9502e405267",
-      "bytes": 135867
+      "sha256": "c1f454c747f77708ddff08e5d3208f90ed2d27b5da1e17a112d7b8220b923b58",
+      "bytes": 124624
     },
     "src/theme.css": {
-      "sha256": "26955ad60dadda69a09e22b304a914239efa1aa552bc723fc2b056ef7aa4db6e",
-      "bytes": 67815
-    },
-    "src/i18n.json": {
-      "sha256": "1b98616ee2b98c3d0858eb4964ac3d9ec4f6defdbd840cd7ee29628a6616cee0",
-      "bytes": 97979
+      "sha256": "b66f4b921b2106077bc8b3a80fb17566a7e97fbb63d214a88856c117be6017f1",
+      "bytes": 67892
     }
   }
 }

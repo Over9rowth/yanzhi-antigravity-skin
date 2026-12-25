@@ -551,14 +551,20 @@ let cachedSig = '';
 let cachedScript = '';
 let cachedVersion = '';
 
+function isAntigravityTarget(t) {
+  if (!t || t.type !== 'page' || !t.webSocketDebuggerUrl || !t.url) return false;
+  const u = String(t.url);
+  if (/^(devtools|data|about|blob|chrome|chrome-extension|edge):/i.test(u)) return false;
+  return /^(https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)|file:\/\/|antigravity:\/\/|vscode-file:\/\/)/i.test(u);
+}
+
 function buildInjectBundle(forceRebuild = false) {
   const manifestPath = path.join(ROOT_DIR, 'manifest.json');
   const files = [
     CONFIG_PATH,
     manifestPath,
     path.join(SRC_DIR, 'theme.css'),
-    path.join(SRC_DIR, 'runtime.js'),
-    path.join(SRC_DIR, 'i18n.json')
+    path.join(SRC_DIR, 'runtime.js')
   ];
   const tokenRes = queryDailyTokenStats(forceRebuild);
   const sig = files.map(getFileSig).join('|') + '|' + tokenRes.sig;
@@ -567,15 +573,14 @@ function buildInjectBundle(forceRebuild = false) {
   }
 
   const config = readJsonSafe(CONFIG_PATH, { enabled: true });
-  const manifestVer = readJsonSafe(manifestPath, null)?.version || '1.2.1';
+  const manifestVer = readJsonSafe(manifestPath, null)?.version || '1.3.0';
   const cssText = readTextSafe(path.join(SRC_DIR, 'theme.css'), '');
   const runtimeTpl = readTextSafe(path.join(SRC_DIR, 'runtime.js'), '');
-  const dict = readJsonSafe(path.join(SRC_DIR, 'i18n.json'), {});
   const tokenStats = tokenRes.stats;
 
   const digest = crypto
     .createHash('sha256')
-    .update(cssText + runtimeTpl + JSON.stringify(config) + JSON.stringify(dict) + tokenRes.sig)
+    .update(cssText + runtimeTpl + JSON.stringify(config) + tokenRes.sig)
     .digest('hex')
     .slice(0, 8);
   const version = `yanzhi-${manifestVer}-${digest}`;
@@ -584,7 +589,6 @@ function buildInjectBundle(forceRebuild = false) {
     enabled: config.enabled !== false,
     config,
     cssText,
-    dict,
     tokenStats
   };
 
@@ -660,14 +664,14 @@ async function syncOnce(forceInject = false) {
     return { reachable: false, port, injected: 0 };
   }
 
-  const pages = targets.filter(
-    (t) =>
-      t.type === 'page' &&
-      t.webSocketDebuggerUrl &&
-      t.url &&
-      !t.url.startsWith('devtools://') &&
-      !t.url.startsWith('data:text/html')
-  );
+  const pages = targets.filter(isAntigravityTarget);
+  const activeIds = new Set(pages.map((p) => p.id));
+  for (const [cid, state] of clients.entries()) {
+    if (!activeIds.has(cid)) {
+      try { state.ws.close(); } catch {}
+      clients.delete(cid);
+    }
+  }
 
   for (const p of pages) {
     const existing = clients.get(p.id);

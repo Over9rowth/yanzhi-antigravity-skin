@@ -6,12 +6,29 @@
   if (window.top !== window) return;
   if (!boot || typeof boot !== 'object') return;
 
-  const VERSION = boot.version || '1.0.0';
+  function isAntigravityWindow() {
+    try {
+      if (window.electronNative) return true;
+      if (
+        document.querySelector(
+          'script[src*="page_facade_bundle"], script[src*="page_agent_bundle"], [data-testid="sidebar-split"], .agy-composer-footer, #antigravity\\.agentSidePanelInputBox'
+        )
+      ) {
+        return true;
+      }
+      if (/Antigravity/i.test(document.title || '') && /^(127\.0\.0\.1|localhost)$/i.test(location.hostname || '')) {
+        return true;
+      }
+    } catch {}
+    return false;
+  }
+  if (!isAntigravityWindow()) return;
+
+  const VERSION = boot.version || '1.3.0';
   const ENABLED = boot.enabled !== false;
   const CFG = boot.config || {};
-  const FEATURES = Object.assign({ theme: true, metrics: true, i18n: true, toolbar: true }, CFG.features || {});
+  const FEATURES = Object.assign({ theme: true, metrics: true, toolbar: true, quotaRing: true }, CFG.features || {});
   const CSS_TEXT = boot.cssText || '';
-  const DICT_RAW = boot.dict && typeof boot.dict === 'object' ? boot.dict : {};
   const TOKEN_STATS = boot.tokenStats && typeof boot.tokenStats === 'object' ? boot.tokenStats : null;
   window.__yz_token_stats = TOKEN_STATS;
 
@@ -19,23 +36,19 @@
   const FONT_KEY = 'yz_study_font';
   const root = document.documentElement;
 
-  if (!window.__yz_orig_map) {
-    window.__yz_orig_map = new WeakMap();
-  }
-  const origMap = window.__yz_orig_map;
-  let settledNodes = new WeakSet();
-
-  function restoreTranslations(container) {
-    settledNodes = new WeakSet();
+  function restoreLegacyTranslations(container) {
     if (!container) return;
     try {
-      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) {
-        const node = walker.currentNode;
-        const rec = origMap.get(node);
-        if (rec && node.nodeValue === rec.translated) {
-          node.nodeValue = rec.original;
-          origMap.delete(node);
+      const legacyMap = window.__yz_orig_map;
+      if (legacyMap && typeof legacyMap.get === 'function') {
+        const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const node = walker.currentNode;
+          const rec = legacyMap.get(node);
+          if (rec && node.nodeValue === rec.translated) {
+            node.nodeValue = rec.original;
+            legacyMap.delete(node);
+          }
         }
       }
       const attrEls = container.querySelectorAll
@@ -51,6 +64,7 @@
           }
         }
       }
+      try { delete window.__yz_i18n_debug; } catch { window.__yz_i18n_debug = null; }
     } catch {}
   }
 
@@ -163,7 +177,7 @@
       document.body.classList.toggle('theme-light', !wasDark);
       root.style.colorScheme = wasDark ? 'dark' : 'light';
     }
-    restoreTranslations(document.body);
+    restoreLegacyTranslations(document.body);
     const nativeDark = Boolean(
       window.__yz_orig_body_dark !== undefined
         ? window.__yz_orig_body_dark
@@ -1525,29 +1539,58 @@
   }
 
   // --------------------------------------------------------------------------
-  // 3.5 GPT 风格星云推理强度滑块（内嵌模型面板底部 + 全档位徽章着色）
+  // 3.5 GPT 风格星云推理强度滑块（内嵌模型面板底部 + 全档位徽章着色 · 原生兼容官方中英文）
   // --------------------------------------------------------------------------
-  const DEFAULT_EFFORT_OPTIONS = [
-    { key: 'low', label: 'Low', el: null },
-    { key: 'medium', label: 'Medium', el: null },
-    { key: 'high', label: 'High', el: null },
-    { key: 'xhigh', label: 'Extra High', el: null }
-  ];
+  function isZhUi() {
+    try {
+      return /^zh(?:-|$)/i.test(String(root.lang || '').trim());
+    } catch {
+      return false;
+    }
+  }
 
   function normalizeEffortKey(raw) {
-    const k = String(raw || '').trim().toLowerCase();
-    if (k === 'extra high' || k === 'extra_high' || k === 'xhigh') return 'xhigh';
-    if (k === 'low' || k === 'medium' || k === 'high') return k;
+    const k = String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (k === 'none' || k === '无') return 'none';
+    if (k === 'low' || k === '低') return 'low';
+    if (k === 'medium' || k === 'med' || k === '中') return 'medium';
+    if (k === 'high' || k === '高') return 'high';
+    if (k === 'extra high' || k === 'extra_high' || k === 'extra' || k === 'xhigh' || k === '极高' || k === '超高') return 'xhigh';
+    if (k === 'max' || k === '最大') return 'max';
     return k;
   }
 
   function effortTierFromKey(key) {
     const k = normalizeEffortKey(key);
-    if (k === 'low') return 0;
+    if (k === 'none' || k === 'low') return 0;
     if (k === 'medium') return 1;
     if (k === 'high') return 2;
-    if (k === 'xhigh') return 3;
+    if (k === 'xhigh' || k === 'max') return 3;
     return null;
+  }
+
+  function effortLabelFromKey(key) {
+    const k = normalizeEffortKey(key);
+    if (isZhUi()) {
+      if (k === 'none') return '无';
+      if (k === 'low') return '低';
+      if (k === 'medium') return '中';
+      if (k === 'high') return '高';
+      if (k === 'xhigh') return '极高';
+      if (k === 'max') return '最大';
+      return key ? String(key) : '中';
+    }
+    if (k === 'none') return 'None';
+    if (k === 'low') return 'Low';
+    if (k === 'medium') return 'Medium';
+    if (k === 'high') return 'High';
+    if (k === 'xhigh') return 'Extra High';
+    if (k === 'max') return 'Max';
+    return key ? String(key) : 'Medium';
+  }
+
+  function getDefaultEffortOptions() {
+    return ['low', 'medium', 'high', 'xhigh'].map((k) => ({ key: k, label: effortLabelFromKey(k), el: null }));
   }
 
   function tierForEffortIndex(idx, count, key) {
@@ -1560,7 +1603,7 @@
   }
 
   function createEffortSliderCard({ inline = false, initialOptions, initialIdx, initialModelName, onCommit }) {
-    let options = initialOptions && initialOptions.length ? initialOptions : DEFAULT_EFFORT_OPTIONS.slice();
+    let options = initialOptions && initialOptions.length ? initialOptions : getDefaultEffortOptions();
     let activeIdx = Math.min(Math.max(0, initialIdx || 0), options.length - 1);
     let modelName = initialModelName || '';
 
@@ -1723,17 +1766,8 @@
     '[data-testid="model-selector-effort-option"], [data-testid="orchestrator-picker-effort"], [role="menuitemradio"] [data-effort]';
   const EFFORT_MEM_KEY = 'ag_model_effort_mem_v1';
 
-  function effortLabelFromKey(key) {
-    const k = normalizeEffortKey(key);
-    if (k === 'low') return 'Low';
-    if (k === 'medium') return 'Medium';
-    if (k === 'high') return 'High';
-    if (k === 'xhigh') return 'Extra High';
-    return key ? String(key) : 'Medium';
-  }
-
   function optionsFromEffortKeys(keys) {
-    if (!Array.isArray(keys) || !keys.length) return DEFAULT_EFFORT_OPTIONS.slice();
+    if (!Array.isArray(keys) || !keys.length) return getDefaultEffortOptions();
     return keys.map((k) => {
       const nk = normalizeEffortKey(k);
       return { key: nk, label: effortLabelFromKey(nk), el: null };
@@ -1759,20 +1793,50 @@
     } catch {}
   }
 
-  function findGroupInIndex(indexMap, modelBase) {
-    if (!(indexMap instanceof Map) || !modelBase) return null;
-    const slug = modelBase.trim().toLowerCase().replace(/\s+/g, '-');
-    const direct = indexMap.get(slug);
-    if (direct instanceof Map && direct.size > 0) {
-      return { groupKey: slug, effMap: direct, keys: Array.from(direct.keys()) };
+  function normalizeGroupEntry(groupKey, val) {
+    if (!val) return null;
+    if (val instanceof Map && val.size > 0) {
+      return { groupKey, effMap: val, keys: Array.from(val.keys()) };
     }
-    const baseLow = modelBase.trim().toLowerCase();
-    for (const [k, v] of indexMap.entries()) {
-      if (!(v instanceof Map) || v.size === 0) continue;
-      for (const m of v.values()) {
-        if (m && typeof m.label === 'string' && m.label.toLowerCase().startsWith(baseLow)) {
-          return { groupKey: k, effMap: v, keys: Array.from(v.keys()) };
+    if (val && typeof val === 'object' && val.byEffort instanceof Map && val.byEffort.size > 0) {
+      const keys = Array.isArray(val.efforts) && val.efforts.length ? val.efforts.slice() : Array.from(val.byEffort.keys());
+      return { groupKey, effMap: val.byEffort, keys };
+    }
+    return null;
+  }
+
+  function findGroupInIndex(indexMap, modelBase) {
+    if (!indexMap || !modelBase) return null;
+    const baseTrim = modelBase.trim();
+    const baseLow = baseTrim.toLowerCase();
+    const slug = baseLow.replace(/\s+/g, '-');
+
+    if (indexMap instanceof Map) {
+      const direct = normalizeGroupEntry(slug, indexMap.get(slug)) || normalizeGroupEntry(baseTrim, indexMap.get(baseTrim));
+      if (direct) return direct;
+      for (const [k, v] of indexMap.entries()) {
+        const norm = normalizeGroupEntry(k, v);
+        if (!norm) continue;
+        if (String(k).toLowerCase() === baseLow || String(k).toLowerCase() === slug) return norm;
+        if (v && typeof v === 'object' && typeof v.base === 'string' && v.base.trim().toLowerCase() === baseLow) {
+          return norm;
         }
+        for (const m of norm.effMap.values()) {
+          if (m && typeof m.label === 'string' && m.label.toLowerCase().startsWith(baseLow)) {
+            return norm;
+          }
+        }
+      }
+      return null;
+    }
+
+    if (typeof indexMap === 'object') {
+      if (indexMap.groupsByDisplayName instanceof Map) {
+        const hit = normalizeGroupEntry(baseTrim, indexMap.groupsByDisplayName.get(baseTrim));
+        if (hit) return hit;
+      }
+      if (indexMap.groupsByKey instanceof Map) {
+        return findGroupInIndex(indexMap.groupsByKey, modelBase);
       }
     }
     return null;
@@ -1784,19 +1848,34 @@
     try {
       const fk = Object.keys(panel).find((k) => k.startsWith('__reactFiber'));
       let cur = fk ? panel[fk] : null;
-      for (let i = 0; i < 40 && cur; i++) {
+      for (let i = 0; i < 48 && cur; i++) {
         const mp = cur.memoizedProps;
-        if (!res.rootStore && mp && mp.context && typeof mp.context === 'object') {
-          const rs = 'rootStore' in mp.context ? mp.context.rootStore : mp.context;
-          if (rs && typeof rs.setOpen === 'function') res.rootStore = rs;
-        }
-        if (!res.gXVal && mp && mp.value && mp.value.effortIndex instanceof Map) {
-          res.gXVal = mp.value;
-        }
-        if (cur.type && cur.type.name === 'Ljd' && mp) {
-          if (typeof mp.setSelectedModel === 'function') res.pureSetSelectedModel = mp.setSelectedModel;
-          if (typeof mp.setIsOpen === 'function') res.setIsOpen = mp.setIsOpen;
-          break;
+        if (mp && typeof mp === 'object') {
+          if (!res.rootStore && mp.context && typeof mp.context === 'object') {
+            const rs = 'rootStore' in mp.context ? mp.context.rootStore : mp.context;
+            if (rs && typeof rs.setOpen === 'function') res.rootStore = rs;
+          }
+          if (
+            !res.gXVal &&
+            mp.value &&
+            typeof mp.value === 'object' &&
+            (mp.value.effortIndex instanceof Map ||
+              (mp.value.effortIndex && typeof mp.value.effortIndex === 'object' && mp.value.effortIndex.groupsByKey instanceof Map))
+          ) {
+            res.gXVal = mp.value;
+            if (!res.pureSetSelectedModel && typeof mp.value.setSelectedModel === 'function') {
+              res.pureSetSelectedModel = mp.value.setSelectedModel;
+            }
+            if (!res.setIsOpen && typeof mp.value.setIsOpen === 'function') {
+              res.setIsOpen = mp.value.setIsOpen;
+            }
+          }
+          if (!res.pureSetSelectedModel && typeof mp.setSelectedModel === 'function') {
+            res.pureSetSelectedModel = mp.setSelectedModel;
+          }
+          if (!res.setIsOpen && typeof mp.setIsOpen === 'function') {
+            res.setIsOpen = mp.setIsOpen;
+          }
         }
         cur = cur.return;
       }
@@ -1804,14 +1883,18 @@
     return res;
   }
 
-  function readYjdModelFromRow(row) {
+  function readModelFromRow(row) {
     if (!row) return null;
     try {
       const fk = Object.keys(row).find((k) => k.startsWith('__reactFiber'));
       let cur = fk ? row[fk] : null;
-      for (let i = 0; i < 14 && cur; i++) {
-        if (cur.type && cur.type.name === 'yjd' && cur.memoizedProps && cur.memoizedProps.model) {
-          return cur.memoizedProps.model;
+      for (let i = 0; i < 16 && cur; i++) {
+        const mp = cur.memoizedProps;
+        if (mp && mp.model && typeof mp.model === 'object' && ('label' in mp.model || 'value' in mp.model || 'modelId' in mp.model)) {
+          return mp.model;
+        }
+        if (mp && mp.option && typeof mp.option === 'object' && ('label' in mp.option || 'value' in mp.option || 'modelId' in mp.option)) {
+          return mp.option;
         }
         cur = cur.return;
       }
@@ -2015,13 +2098,14 @@
     const modelBase =
       row.querySelector('[data-model-base]')?.getAttribute('data-model-base') ||
       row.getAttribute('data-model-base') ||
-      row.querySelector('span.truncate.text-left')?.textContent?.trim() ||
+      row.querySelector('span.truncate.text-left, span.text-ellipsis.text-left')?.textContent?.trim() ||
       'Model';
     const effortRaw = (row.querySelector('span.opacity-70')?.textContent || '').trim();
     const effortKey = normalizeEffortKey(effortRaw);
+    const defaults = getDefaultEffortOptions();
     const activeIdx = Math.max(
       0,
-      DEFAULT_EFFORT_OPTIONS.findIndex((o) => o.key === effortKey)
+      defaults.findIndex((o) => o.key === effortKey)
     );
     return { modelBase, effortKey, activeIdx };
   }
@@ -2059,7 +2143,7 @@
 
   function parseOrchPlannerText(raw) {
     const s = String(raw || '').trim();
-    const m = s.match(/^(.*?)\s+(Low|Medium|High|Extra\s*High|XHigh)$/i);
+    const m = s.match(/^(.*?)\s+(None|Low|Medium|High|Extra\s*High|XHigh|Max|无|低|中|高|极高|超高|最大)$/i);
     if (!m) return { base: s, effortKey: 'medium' };
     return { base: m[1].trim(), effortKey: normalizeEffortKey(m[2]) };
   }
@@ -2092,7 +2176,7 @@
             if (typeof ctx.setIsOpen === 'function') ctx.setIsOpen(true);
           }
           if (typeof panel.__yzBindFixed === 'function') {
-            panel.__yzBindFixed('编排器 · Default', 'Auto');
+            panel.__yzBindFixed(isZhUi() ? '编排器 · 默认' : '编排器 · Default', isZhUi() ? '自动' : 'Auto');
           }
           requestAnimationFrame(refreshOrchBadges);
           return;
@@ -2103,7 +2187,8 @@
         e.stopPropagation();
         const modelBase =
           row.getAttribute('data-model-base') ||
-          row.querySelector('span.truncate')?.textContent?.trim() ||
+          row.getAttribute('data-model-label') ||
+          row.querySelector('span.truncate, span.text-ellipsis')?.textContent?.trim() ||
           '';
         const ctx = readPanelReactContext(panel);
         const d9b = readD9bFromMenuOrRow(row);
@@ -2193,11 +2278,11 @@
         return {
           scope: 'fixed',
           modelBase: orchText || 'Orchestrator',
-          displayLabel: '编排器 · ' + (orchText || 'Default'),
+          displayLabel: '编排器 · ' + (orchText || (isZhUi() ? '默认' : 'Default')),
           row: orchRow,
           grp: null,
           activeKey: 'medium',
-          fixedLabel: 'Auto'
+          fixedLabel: isZhUi() ? '自动' : 'Auto'
         };
       }
 
@@ -2205,7 +2290,7 @@
       if (checkedRow) {
         const info = readModelRowInfo(checkedRow);
         const grp = findGroupInIndex(effIdx, info.modelBase);
-        const keys = grp ? grp.keys : DEFAULT_EFFORT_OPTIONS.map((o) => o.key);
+        const keys = grp ? grp.keys : getDefaultEffortOptions().map((o) => o.key);
         const activeKey = keys.includes(info.effortKey) ? info.effortKey : (mem['main:' + info.modelBase] || keys[0]);
         saveEffortMemEntry('main:' + info.modelBase, activeKey);
         return {
@@ -2222,7 +2307,7 @@
         (r) => !!r.querySelector('span.ml-auto svg')
       );
       if (checkedFixed) {
-        const txt = checkedFixed.querySelector('span.truncate')?.textContent?.trim() || 'Model';
+        const txt = checkedFixed.getAttribute('data-model-label') || checkedFixed.querySelector('span.truncate, span.text-ellipsis')?.textContent?.trim() || 'Model';
         return {
           scope: 'fixed',
           modelBase: txt,
@@ -2230,7 +2315,7 @@
           row: checkedFixed,
           grp: null,
           activeKey: 'medium',
-          fixedLabel: 'Fixed'
+          fixedLabel: isZhUi() ? '固定' : 'Fixed'
         };
       }
 
@@ -2252,14 +2337,14 @@
       markTargetRow(t.row, orchDomRow);
       if (t.scope === 'fixed') {
         slider.sync(
-          [{ key: t.activeKey || 'medium', label: t.fixedLabel || 'Fixed', el: null }],
+          [{ key: t.activeKey || 'medium', label: t.fixedLabel || (isZhUi() ? '固定' : 'Fixed'), el: null }],
           0,
           t.displayLabel,
           true
         );
         return;
       }
-      const opts = t.grp ? optionsFromEffortKeys(t.grp.keys) : DEFAULT_EFFORT_OPTIONS.slice();
+      const opts = t.grp ? optionsFromEffortKeys(t.grp.keys) : getDefaultEffortOptions();
       const idx = Math.max(0, opts.findIndex((o) => o.key === t.activeKey));
       slider.sync(opts, idx, t.displayLabel, false);
     };
@@ -2272,10 +2357,10 @@
     currentTarget = resolveInitialTarget();
     const initOpts =
       currentTarget.scope === 'fixed'
-        ? [{ key: currentTarget.activeKey || 'medium', label: currentTarget.fixedLabel || 'Fixed', el: null }]
+        ? [{ key: currentTarget.activeKey || 'medium', label: currentTarget.fixedLabel || (isZhUi() ? '固定' : 'Fixed'), el: null }]
         : currentTarget.grp
           ? optionsFromEffortKeys(currentTarget.grp.keys)
-          : DEFAULT_EFFORT_OPTIONS.slice();
+          : getDefaultEffortOptions();
     const initIdx = Math.max(0, initOpts.findIndex((o) => o.key === currentTarget.activeKey));
 
     const slider = createEffortSliderCard({
@@ -2409,12 +2494,12 @@
         const fixedRow = target.closest('[role="menuitem"][data-testid="model-selector-item"]');
         if (fixedRow) {
           if (typeof ctx.pureSetSelectedModel === 'function') {
-            const mObj = readYjdModelFromRow(fixedRow);
+            const mObj = readModelFromRow(fixedRow);
             if (mObj) {
               e.preventDefault();
               e.stopPropagation();
               ctx.pureSetSelectedModel(mObj);
-              const txt = fixedRow.querySelector('span.truncate')?.textContent?.trim() || mObj.label || 'Model';
+              const txt = fixedRow.getAttribute('data-model-label') || fixedRow.querySelector('span.truncate, span.text-ellipsis')?.textContent?.trim() || mObj.label || 'Model';
               syncSliderToTarget({
                 scope: 'fixed',
                 modelBase: txt,
@@ -2422,7 +2507,7 @@
                 row: fixedRow,
                 grp: null,
                 activeKey: 'medium',
-                fixedLabel: 'Fixed'
+                fixedLabel: isZhUi() ? '固定' : 'Fixed'
               });
               requestAnimationFrame(refreshBadges);
             }
@@ -2456,11 +2541,11 @@
               syncSliderToTarget({
                 scope: 'fixed',
                 modelBase: orchText || 'Orchestrator',
-                displayLabel: '编排器 · ' + (orchText || 'Default'),
+                displayLabel: '编排器 · ' + (orchText || (isZhUi() ? '默认' : 'Default')),
                 row: orchRow,
                 grp: null,
                 activeKey: 'medium',
-                fixedLabel: 'Auto'
+                fixedLabel: isZhUi() ? '自动' : 'Auto'
               });
             }
             requestAnimationFrame(refreshBadges);
@@ -2819,7 +2904,9 @@
 
   function parseDurationToMs(text) {
     if (!text) return 0;
-    const resetSub = text.match(/(?:resets?\s+in|重置(?:倒计时|于)?)[\s:：]*([^\n%]+)/i);
+    const resetSub =
+      text.match(/(?:resets?\s+in|重置(?:倒计时|于)?)[\s:：]*([^\n%]+)/i) ||
+      text.match(/([^\n%]+?)(?:后\s*(?:完全)?(?:重置|刷新))/i);
     const target = resetSub ? resetSub[1] : text;
     let ms = 0;
     const d = target.match(/(\d+)\s*(?:d|days?|天)/i);
@@ -2837,7 +2924,7 @@
     if (m) {
       let v = parseFloat(m[1]);
       if (Number.isFinite(v) && v >= 0 && v <= 100) {
-        if (/used|已用|消耗/i.test(blockText) && !/remaining|剩余/i.test(blockText)) {
+        if (/used|已用|消耗/i.test(blockText) && !/remaining|left|剩余/i.test(blockText)) {
           v = 100 - v;
         }
         return Math.max(0, Math.min(100, Math.round(v)));
@@ -2861,23 +2948,25 @@
     return null;
   }
 
+  const QUOTA_5H_RE = /(?:five[\s-]*hour|5[\s-]*(?:hour|hr|h))[\s\w-]*limit|5\s*小时(?:剩余)?(?:额度|限额)/i;
+  const QUOTA_WK_RE = /weekly[\s\w-]*limit|每周(?:剩余)?(?:额度|限额)/i;
+
   function isExcludedQuotaNode(el) {
     if (!el || !el.closest) return false;
-    if (typeof isExcluded === 'function' && isExcluded(el)) return true;
     return !!el.closest(
-      '.surface-composer, .yz-quota-ring, .yz-quota-tip, .yz-ctx-counter, #yz-token-modal, #yz-study-toolbar, [class*="prose"], [data-testid*="message"], [data-testid*="turn"], pre, code'
+      '.surface-composer, .yz-quota-ring, .yz-quota-tip, .yz-ctx-counter, #yz-token-dashboard-backdrop, #yz-study-toolbar, #yz-metrics-pill, #yz-metrics-tooltip, [data-markdown-root], [class*="prose"], .markdown, [data-testid*="message"], [data-testid*="turn"], .ProseMirror, pre, code'
     );
   }
 
   function isOfficialQuotaContainer(el) {
     if (!el || !el.closest) return false;
-    if (el.closest('[data-base-ui-portal], [role="dialog"], [role="menu"], [data-modal-shell]')) {
+    if (el.closest('[data-testid="model-quota-panel"], [data-base-ui-portal], [role="dialog"], [role="menu"], [data-modal-shell]')) {
       return true;
     }
     let cur = el;
     for (let i = 0; i < 8 && cur && cur !== document.body; i++) {
       const t = (cur.textContent || '').trim();
-      if (t.length < 3000 && /(?:Models\s*&\s*Usage|模型与用量|Model\s*Quota|模型配额|用量统计|Gemini\s*模型)/i.test(t)) {
+      if (t.length < 3000 && /(?:Models\s*&\s*Usage|模型与用量|Model\s*Quota|模型配额|用量统计|用量|Gemini\s*模型)/i.test(t)) {
         return true;
       }
       cur = cur.parentElement;
@@ -2891,8 +2980,8 @@
       const txt = (cur.textContent || '').trim();
       const hasVal = /%/.test(txt) || !!(cur.querySelector && cur.querySelector('[role="progressbar"][aria-valuenow]'));
       if (hasVal && txt.length < 220) {
-        const has5h = /(?:five[\s-]*hour|5[\s-]*(?:hour|hr|h))[\s\w-]*limit|5\s*小时(?:剩余)?额度/i.test(txt);
-        const hasWk = /weekly[\s\w-]*limit|每周剩余额度|每周额度/i.test(txt);
+        const has5h = QUOTA_5H_RE.test(txt);
+        const hasWk = QUOTA_WK_RE.test(txt);
         if (!(has5h && hasWk)) return cur;
       }
       cur = cur.parentElement;
@@ -2921,8 +3010,8 @@
       if (isExcludedQuotaNode(el) || el.children.length > 4) continue;
       const txt = (el.textContent || '').trim();
       if (!txt || txt.length > 90) continue;
-      const is5h = /(?:five[\s-]*hour|5[\s-]*(?:hour|hr|h))[\s\w-]*limit|5\s*小时(?:剩余)?额度/i.test(txt);
-      const isWk = /weekly[\s\w-]*limit|每周剩余额度|每周额度/i.test(txt);
+      const is5h = QUOTA_5H_RE.test(txt);
+      const isWk = QUOTA_WK_RE.test(txt);
       if (!is5h && !isWk) continue;
       if (!isOfficialQuotaContainer(el)) continue;
       const blk = findQuotaBlock(el);
@@ -3134,319 +3223,8 @@
     window.__yz_quota_timer = setInterval(updateAllQuotaRings, 30000);
   }
 
-  // --------------------------------------------------------------------------
-  // 4. 独立原创汉化引擎（WeakMap 可逆还原 + 严密隔离正文/代码/公式 + 零闪烁调度）
-  // --------------------------------------------------------------------------
-  const exactMap = Object.create(null);
-  const normMap = Object.create(null);
-  const lowerMap = new Map();
-  const rawSource = DICT_RAW.exact && typeof DICT_RAW.exact === 'object' ? DICT_RAW.exact : DICT_RAW;
-  let dictCount = 0;
-  for (const [k, v] of Object.entries(rawSource)) {
-    if (k.startsWith('_') || typeof v !== 'string') continue;
-    exactMap[k] = v;
-    const collapsed = k.replace(/\s+/g, ' ').trim();
-    if (collapsed) {
-      normMap[collapsed] = v;
-      if (collapsed.length >= 3) {
-        const lower = collapsed.toLowerCase();
-        if (!lowerMap.has(lower)) lowerMap.set(lower, v);
-      }
-    }
-    dictCount++;
-  }
-
-  const HARD_EXCLUDE_SELECTOR = [
-    'code', 'pre', 'kbd', 'samp', 'var', 'textarea', 'input', 'style', 'script', 'noscript', 'svg',
-    '[contenteditable="true"]', '.ProseMirror', '.katex', '.monaco-editor', '.xterm',
-    '[data-testid="user-message-content"]', '[data-testid="user-message-bubble"]', '.group\\/user-input-step',
-    '[class*="file-title"]', '[class*="file-path"]', '[data-testid="file-path"]',
-    '.select-text.text-base', '.select-text.whitespace-pre-wrap',
-    '[data-testid="conversation-row-sidebar"] a[href^="/c/"]',
-    '[data-testid="conversation-row-sidebar"] span.truncate',
-    '[data-testid="breadcrumb-segment"]',
-    '[data-testid="side-question-tab-header-name"]',
-    '#yz-metrics-pill', '#yz-metrics-tooltip', '#yz-study-toolbar',
-    '#yz-token-dashboard-backdrop', '#yz-heat-tip', '.yz-effort-slider-card', '.yz-ctx-counter'
-  ].join(', ');
-
-  const CONTENT_EXCLUDE_SELECTOR = '[data-markdown-root], .prose, .markdown';
-  const NOTICE_ALLOW_SELECTOR = '[data-testid="toast-notification"], [data-testid="nux-card"]';
-
-  function isExcluded(el) {
-    if (!el || el.nodeType !== 1 || !el.closest) return false;
-    try {
-      if (el.closest(HARD_EXCLUDE_SELECTOR)) return true;
-      if (el.closest(CONTENT_EXCLUDE_SELECTOR) && !el.closest(NOTICE_ALLOW_SELECTOR)) return true;
-    } catch {
-      return false;
-    }
-    return false;
-  }
-
-  function fmtTimeZh(s) {
-    return String(s || '')
-      .replace(/(\d+)\s*days?/gi, '$1 天')
-      .replace(/(\d+)\s*hours?/gi, '$1 小时')
-      .replace(/(\d+)\s*minutes?/gi, '$1 分钟')
-      .replace(/(\d+)\s*seconds?/gi, '$1 秒')
-      .replace(/\s*,\s*/g, ' ');
-  }
-
-  function fmtDurZh(s) {
-    return String(s || '')
-      .replace(/(\d+)\s*days?\b/gi, '$1 天')
-      .replace(/(\d+)\s*hours?\b/gi, '$1 小时')
-      .replace(/(\d+)\s*minutes?\b/gi, '$1 分钟')
-      .replace(/(\d+)\s*seconds?\b/gi, '$1 秒')
-      .replace(/(\d+)d\b/g, '$1天')
-      .replace(/(\d+)h\b/g, '$1小时')
-      .replace(/(\d+)m\b/g, '$1分')
-      .replace(/(\d+)ms\b/g, '$1毫秒')
-      .replace(/(\d+)s\b/g, '$1秒');
-  }
-
-  const SPLIT_PREFIX_MAP = new Map([
-    ['worked for', '已运行'],
-    ['thought for', '已思考'],
-    ['started during', '发起于'],
-    ['your plan:', '当前方案：'],
-    ['your plan', '当前方案'],
-    ['available ai credits:', '可用 AI 点数：'],
-    ['available ai credits', '可用 AI 点数'],
-    ['project id:', '项目 ID：'],
-    ['project id', '项目 ID'],
-    ['side question:', '侧边追问：'],
-    ['conversation:', '对话：']
-  ]);
-
-  const DYNAMIC_RULES = [
-    { re: /^Worked for\s+(.+)$/i, fn: (m) => `已运行 ${fmtDurZh(m[1])}` },
-    { re: /^Thought for\s+(.+)$/i, fn: (m) => `已思考 ${fmtDurZh(m[1])}` },
-    {
-      re: /^(\d+)\s*([smhd])\s+ago$/i,
-      fn: (m) => {
-        const unitMap = { s: '秒前', m: '分钟前', h: '小时前', d: '天前' };
-        return `${m[1]}${unitMap[m[2].toLowerCase()] || '前'}`;
-      }
-    },
-    { re: /^Turn\s+(\d+)\s+of\s+(\d+)$/i, fn: (m) => `第 ${m[1]} / ${m[2]} 轮` },
-    { re: /^Turn\s+(\d+)$/i, fn: (m) => `第 ${m[1]} 轮` },
-    {
-      re: /^Load older messages,\s*showing\s+(\d+)\s+of\s+(\d+)$/i,
-      fn: (m) => `加载更早消息（当前显示 ${m[1]} / 共 ${m[2]} 条）`
-    },
-    {
-      re: /^Select model,\s*current:\s*(.+)$/i,
-      fn: (m) => {
-        const rest = m[1].replace(/Applies to \/btw and messages sent after this turn/i, '仅对 /btw 与本轮之后发送的消息生效');
-        return `选择模型，当前：${rest}`;
-      }
-    },
-    {
-      re: /^Agent permissions preset:\s*([^,]+),\s*(.+)$/i,
-      fn: (m) => {
-        const pName = exactMap[m[1].trim()] || m[1].trim();
-        const desc = m[2].trim().replace(/Permissions cannot be changed while the agent is running/i, '智能体运行期间不可更改权限');
-        return `智能体权限预设：${pName}（${desc}）`;
-      }
-    },
-    { re: /^Conversation:\s*(.+)$/i, fn: (m) => `对话：${m[1]}` },
-    { re: /^Cancel\s*\(Ctrl\+D\)$/i, fn: () => '取消 (Ctrl+D)' },
-    { re: /^Select Sidebar Item\s+(\d+)$/i, fn: (m) => `选择侧边栏第 ${m[1]} 项` },
-    { re: /^(\d+)\s+more$/i, fn: (m) => `还有 ${m[1]} 项` },
-    { re: /^(\d+)\s+selected$/i, fn: (m) => `已选 ${m[1]} 项` },
-    { re: /^([\d,]+)\s+tokens$/i, fn: (m) => `${m[1]} Tokens` },
-    { re: /^(\d+)\s+files?\s+changed$/i, fn: (m) => `${m[1]} 个文件已变更` },
-    { re: /^(\d+)\s+tools?$/i, fn: (m) => `${m[1]} 个工具` },
-    { re: /^(\d+)\s+comments?$/i, fn: (m) => `${m[1]} 条评论` },
-    { re: /^See all\s*\((\d+)\)$/i, fn: (m) => `查看全部 (${m[1]})` },
-    { re: /^Plan,\s*(\d+)\s+of\s+(\d+)\s+steps?\s+done$/i, fn: (m) => `计划进度：已完成 ${m[1]} / ${m[2]} 步` },
-    { re: /^(.+?),\s*(\d+)\s+turns?$/i, fn: (m) => `${m[1]}，共 ${m[2]} 轮` },
-    { re: /^Version\s+([\d.]+(?:-[\w.-]+)?)$/i, fn: (m) => `版本 ${m[1]}` },
-    { re: /^Close\s+(.+)$/, attrOnly: true, fn: (m) => `关闭 ${m[1]}` },
-    { re: /^Your Plan:\s*(.+)$/i, fn: (m) => `当前方案：${m[1]}` },
-    { re: /^Available AI Credits:\s*(.+)$/i, fn: (m) => `可用 AI 点数：${m[1]}` },
-    { re: /^Project ID:\s*(.+)$/i, fn: (m) => `项目 ID：${m[1]}` },
-    {
-      re: /^You have used some of your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/i,
-      fn: (m) => (m[1].toLowerCase() === 'weekly' ? '本周额度已使用部分，将在 ' : '5 小时额度已使用部分，将在 ') + fmtTimeZh(m[2]) + ' 后完全重置。'
-    },
-    {
-      re: /^You have not used any of your (weekly|5-hour) limit\.$/i,
-      fn: (m) => (m[1].toLowerCase() === 'weekly' ? '本周额度尚未消耗。' : '5 小时额度尚未消耗。')
-    },
-    {
-      re: /^You have reached your (weekly|5-hour) limit, it will fully refresh in (.+)\.$/i,
-      fn: (m) => (m[1].toLowerCase() === 'weekly' ? '本周额度已用尽，将在 ' : '5 小时额度已用尽，将在 ') + fmtTimeZh(m[2]) + ' 后完全重置。'
-    },
-    { re: /^(\d+)\s+active conversations?$/i, fn: (m) => `${m[1]} 个活跃对话` },
-    {
-      re: /^(Show|Hide)\s+(\d+)\s+breakdowns?$/i,
-      fn: (m) => `${m[1].toLowerCase() === 'show' ? '展开' : '收起'} ${m[2]} 项明细`
-    },
-    { re: /^(.+)\s+Weekly Limit$/i, fn: (m) => `${m[1]} 每周额度` },
-    { re: /^(\d{1,3})%\s+used$/i, fn: (m) => `已用 ${m[1]}%` },
-    { re: /^(\d{1,3})%\s+left$/i, fn: (m) => `剩余 ${m[1]}%` },
-    { re: /^([\d.]+[KMB]?)\s+of\s+([\d.]+[KMB]?)\s+tokens$/i, fn: (m) => `${m[1]} / ${m[2]}` },
-    { re: /^Resets?\s+in\s+(.+)$/i, fn: (m) => `重置于 ${fmtDurZh(m[1]).replace(/\s+/g, '')}` },
-    { re: /^Context window\s+(\d{1,3})%\s+full$/i, attrOnly: true, fn: (m) => `上下文窗口已用 ${m[1]}%` }
-  ];
-
-  function lookupTranslation(raw, isAttr = false) {
-    if (!raw || typeof raw !== 'string') return null;
-    if (exactMap[raw]) return exactMap[raw];
-    const parts = raw.match(/^(\s*)([\s\S]*?)(\s*)$/);
-    const lead = parts ? parts[1] : '';
-    const trimmed = parts ? parts[2] : raw.trim();
-    const trail = parts ? parts[3] : '';
-    if (!trimmed) return null;
-
-    if (exactMap[trimmed]) return lead + exactMap[trimmed] + trail;
-    const collapsed = trimmed.replace(/\s+/g, ' ');
-    if (normMap[collapsed]) return lead + normMap[collapsed] + trail;
-
-    const lower = collapsed.toLowerCase();
-    const splitHit = SPLIT_PREFIX_MAP.get(lower);
-    if (splitHit) return lead + splitHit + trail;
-
-    if (collapsed.length >= 3) {
-      const lowerHit = lowerMap.get(lower);
-      if (lowerHit) return lead + lowerHit + trail;
-    }
-
-    for (let i = 0; i < DYNAMIC_RULES.length; i++) {
-      const rule = DYNAMIC_RULES[i];
-      if (rule.attrOnly && !isAttr) continue;
-      const m = collapsed.match(rule.re);
-      if (m) return lead + rule.fn(m) + trail;
-    }
-    return null;
-  }
-
-  function isSkinTrackedNode(node) {
-    if (origMap.has(node)) return true;
-    try {
-      if (window.__lm_orig_map && window.__lm_orig_map.has(node)) return true;
-    } catch {}
-    return false;
-  }
-
-  function detectNativeLocalization() {
-    if (FEATURES.i18nForce === true) return false;
-    try {
-      if (root && /^zh(?:-|$)/i.test(String(root.lang || '').trim())) return true;
-      const anchors = [
-        '[data-testid="new-conversation-button"]',
-        '[data-testid="settings-button"]',
-        '[data-testid="automations-button"]',
-        '[data-testid="sidebar-add-project-button"]'
-      ];
-      let nativeCjkHits = 0;
-      for (let i = 0; i < anchors.length; i++) {
-        const el = document.querySelector(anchors[i]);
-        if (!el) continue;
-        let hasExternalCjk = false;
-        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        while (w.nextNode()) {
-          const tn = w.currentNode;
-          if (/[\u4e00-\u9fa5]/.test(tn.nodeValue || '') && !isSkinTrackedNode(tn)) {
-            hasExternalCjk = true;
-            break;
-          }
-        }
-        if (hasExternalCjk) nativeCjkHits++;
-      }
-      return nativeCjkHits >= 2;
-    } catch {
-      return false;
-    }
-  }
-
-  function pruneDirtyRoots(dirtySet) {
-    const out = [];
-    for (const node of dirtySet) {
-      if (!node) continue;
-      if (node.isConnected === false) continue;
-      let shadowed = false;
-      let p = node.parentNode;
-      while (p) {
-        if (dirtySet.has(p)) {
-          shadowed = true;
-          break;
-        }
-        p = p.parentNode;
-      }
-      if (!shadowed) out.push(node);
-    }
-    return out;
-  }
-
-  function translateTextNode(node) {
-    if (!node || node.nodeType !== 3) return;
-    if (settledNodes.has(node)) return;
-    const parent = node.parentElement;
-    if (!parent || isExcluded(parent)) return;
-    const cur = node.nodeValue;
-    if (!cur || !/[A-Za-z]/.test(cur)) {
-      settledNodes.add(node);
-      return;
-    }
-
-    const existing = origMap.get(node);
-    if (existing && cur === existing.translated) {
-      settledNodes.add(node);
-      return;
-    }
-
-    let zh = lookupTranslation(cur);
-    if ((!zh || zh === cur) && cur.trim() === 'Free' && parent.closest && parent.closest('[data-testid="context-usage-panel"]')) {
-      zh = cur.replace('Free', '可用余量');
-    }
-    if (zh && zh !== cur) {
-      origMap.set(node, { original: cur, translated: zh });
-      node.nodeValue = zh;
-    }
-    settledNodes.add(node);
-  }
-
-  function translateAttrs(el) {
-    if (!el || el.nodeType !== 1 || isExcluded(el)) return;
-    for (const attr of ['title', 'placeholder', 'aria-label']) {
-      const val = el.getAttribute(attr);
-      if (!val || !/[A-Za-z]/.test(val)) continue;
-      const zh = lookupTranslation(val, true);
-      if (zh && zh !== val) {
-        const origKey = 'data-yz-orig-' + attr;
-        if (!el.hasAttribute(origKey)) {
-          el.setAttribute(origKey, val);
-        }
-        el.setAttribute(attr, zh);
-      }
-    }
-  }
-
-  function translateSubtree(rootNode) {
-    if (!rootNode) return;
-    if (rootNode.nodeType === 3) {
-      translateTextNode(rootNode);
-      return;
-    }
-    if (rootNode.nodeType !== 1 || isExcluded(rootNode)) return;
-    translateAttrs(rootNode);
-    const attrTargets = rootNode.querySelectorAll
-      ? rootNode.querySelectorAll('[title], [placeholder], [aria-label]')
-      : [];
-    for (let i = 0; i < attrTargets.length; i++) {
-      translateAttrs(attrTargets[i]);
-    }
-    const walker = document.createTreeWalker(rootNode, NodeFilter.SHOW_TEXT);
-    while (walker.nextNode()) {
-      translateTextNode(walker.currentNode);
-    }
-  }
-
   clearTimers();
+  restoreLegacyTranslations(document.body);
   try { document.querySelectorAll('.lm-ctx-counter, .yz-ctx-counter').forEach((n) => n.remove()); } catch {}
   applyVisualPrefs();
   setupBodyThemeObserver();
@@ -3460,98 +3238,10 @@
   window.__yz_toolbar_timer = setInterval(ensureToolbar, 2000);
   window.__yz_metrics_timer = setInterval(requestMetricsUpdate, 2500);
 
-  let i18nStatus = 'disabled';
-  if (FEATURES.i18n !== false) {
-    if (detectNativeLocalization()) {
-      i18nStatus = 'yielded-native';
-    } else {
-      i18nStatus = 'active';
-      translateSubtree(document.body);
-      const dirty = new Set();
-      let scheduled = false;
-
-      const flush = () => {
-        scheduled = false;
-        if (dirty.size === 0) return;
-        const roots = dirty.size > 1 ? pruneDirtyRoots(dirty) : Array.from(dirty);
-        dirty.clear();
-        const limit = 150;
-        const count = Math.min(roots.length, limit);
-        for (let i = 0; i < count; i++) {
-          translateSubtree(roots[i]);
-        }
-        if (roots.length > limit) {
-          for (let i = limit; i < roots.length; i++) dirty.add(roots[i]);
-          scheduled = true;
-          requestAnimationFrame(flush);
-        }
-      };
-
-      const schedule = () => {
-        if (scheduled) return;
-        scheduled = true;
-        if (typeof queueMicrotask === 'function') {
-          queueMicrotask(flush);
-        } else {
-          Promise.resolve().then(flush);
-        }
-      };
-
-      window.__yz_i18n_observer = new MutationObserver((muts) => {
-        for (let i = 0; i < muts.length; i++) {
-          const m = muts[i];
-          if (m.type === 'characterData') {
-            const tn = m.target;
-            if (!tn) continue;
-            const rec = origMap.get(tn);
-            if (rec && tn.nodeValue === rec.translated) continue;
-            settledNodes.delete(tn);
-            if (tn.parentElement && !isExcluded(tn.parentElement)) {
-              dirty.add(tn);
-            }
-          } else if (m.type === 'attributes') {
-            if (m.target && m.target.nodeType === 1) {
-              const curVal = m.attributeName ? m.target.getAttribute(m.attributeName) : '';
-              if (curVal && /[A-Za-z]/.test(curVal)) translateAttrs(m.target);
-            }
-          } else if (m.type === 'childList') {
-            if (m.target && m.target.nodeType === 1 && isExcluded(m.target)) continue;
-            for (let j = 0; j < m.addedNodes.length; j++) {
-              dirty.add(m.addedNodes[j]);
-            }
-          }
-        }
-        if (dirty.size > 0) schedule();
-      });
-
-      if (document.body) {
-        window.__yz_i18n_observer.observe(document.body, {
-          childList: true,
-          subtree: true,
-          characterData: true,
-          attributes: true,
-          attributeFilter: ['title', 'placeholder', 'aria-label']
-        });
-      }
-    }
-  } else {
-    restoreTranslations(document.body);
-  }
-
-  window.__yz_i18n_debug = {
-    lookupTranslation,
-    isExcluded,
-    pruneDirtyRoots,
-    detectNativeLocalization,
-    translateSubtree,
-    restoreTranslations,
-    getStatus: () => i18nStatus,
-    dictCount
-  };
-
   window.__yz_version = VERSION;
   window.__yz_state = () => ({
     version: VERSION,
+    lang: root.lang || '',
     mode: root.getAttribute('data-yz-mode'),
     font: root.getAttribute('data-yz-font'),
     styleMounted: !!document.getElementById('yz-theme-style'),
@@ -3560,8 +3250,6 @@
     pillText: document.getElementById('yz-metrics-pill')?.textContent || '',
     footerCtxInline: !!document.querySelector('.yz-footer-ctx-inline'),
     quotaRingMounted: root.getAttribute('data-yz-quota-ring') === 'on' && !!document.querySelector('.surface-composer.bg-card-border'),
-    quotaState: window.__yz_quota_state || null,
-    i18nStatus,
-    dictCount
+    quotaState: window.__yz_quota_state || null
   });
 })(__YZ_BOOT__);

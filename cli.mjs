@@ -88,19 +88,24 @@ function fetchJson(url) {
   });
 }
 
-async function evalOnPage(expr) {
-  const port = getCdpPort();
-  let targets = [];
-  try {
-    targets = await fetchJson(`http://127.0.0.1:${port}/json/list`);
-  } catch (err) {
-    return { reachable: false, port, error: err?.message || 'unreachable' };
-  }
-  const page = targets.find(
-    (t) => t.type === 'page' && t.webSocketDebuggerUrl && t.url && !t.url.startsWith('devtools://') && !t.url.startsWith('data:text/html')
-  );
-  if (!page) return { reachable: false, port };
+function isAntigravityTarget(t) {
+  if (!t || t.type !== 'page' || !t.webSocketDebuggerUrl || !t.url) return false;
+  const u = String(t.url);
+  if (/^(devtools|data|about|blob|chrome|chrome-extension|edge):/i.test(u)) return false;
+  return /^(https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)|file:\/\/|antigravity:\/\/|vscode-file:\/\/)/i.test(u);
+}
 
+function rankAntigravityTarget(t) {
+  let score = 0;
+  const u = String(t.url || '');
+  const title = String(t.title || '');
+  if (/^http:\/\/127\.0\.0\.1:\d+\//i.test(u)) score += 4;
+  if (/\/c\/[0-9a-f-]{36}|[?&]project=/i.test(u)) score += 6;
+  if (/antigravity/i.test(title)) score += 3;
+  return score;
+}
+
+function evalOnTarget(page, expr, port) {
   return new Promise((resolve) => {
     const ws = new WebSocket(page.webSocketDebuggerUrl);
     const timer = setTimeout(() => {
@@ -116,7 +121,7 @@ async function evalOnPage(expr) {
         if (msg.id === 1) {
           clearTimeout(timer);
           ws.close();
-          resolve({ reachable: true, port, title: page.title, value: msg.result?.result?.value ?? null });
+          resolve({ reachable: true, port, title: page.title, url: page.url, value: msg.result?.result?.value ?? null });
         }
       } catch {}
     });
@@ -125,6 +130,28 @@ async function evalOnPage(expr) {
       resolve({ reachable: false, port });
     });
   });
+}
+
+async function evalOnPage(expr) {
+  const port = getCdpPort();
+  let targets = [];
+  try {
+    targets = await fetchJson(`http://127.0.0.1:${port}/json/list`);
+  } catch (err) {
+    return { reachable: false, port, error: err?.message || 'unreachable' };
+  }
+  const candidates = targets
+    .filter(isAntigravityTarget)
+    .sort((a, b) => rankAntigravityTarget(b) - rankAntigravityTarget(a));
+  if (!candidates.length) return { reachable: false, port };
+
+  let fallbackRes = null;
+  for (const page of candidates) {
+    const res = await evalOnTarget(page, expr, port);
+    if (res.reachable && res.value !== null) return res;
+    if (!fallbackRes && res.reachable) fallbackRes = res;
+  }
+  return fallbackRes || { reachable: false, port };
 }
 
 function patchArgvJson() {
@@ -416,6 +443,10 @@ async function cmdInstall() {
   if (path.resolve(__dirname) !== path.resolve(INSTALL_DIR)) {
     fs.mkdirSync(INSTALL_DIR, { recursive: true });
     copyDirRecursive(path.join(__dirname, 'src'), path.join(INSTALL_DIR, 'src'));
+    try {
+      const oldI18n = path.join(INSTALL_DIR, 'src', 'i18n.json');
+      if (fs.existsSync(oldI18n)) fs.unlinkSync(oldI18n);
+    } catch {}
     fs.copyFileSync(path.join(__dirname, 'cli.mjs'), path.join(INSTALL_DIR, 'cli.mjs'));
     const srcManifest = path.join(__dirname, 'manifest.json');
     if (fs.existsSync(srcManifest)) {
